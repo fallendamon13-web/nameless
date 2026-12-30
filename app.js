@@ -82,7 +82,7 @@ let spend = { id: 'spend', days: {} };
 // Personas live in records of their own, so saving settings can never touch them.
 const tell = () => { try { chan && chan.postMessage('changed'); } catch {} };
 const saveS = async () => { const { personas, ...rest } = S; await put('kv', rest); tell(); };
-const savePersona = async p => { if (!p.ord) p.ord = Date.now() + Math.random(); await put('kv', { ...p, id: 'persona:' + p.id }); const i = S.personas.findIndex(x => x.id === p.id); if (i < 0) S.personas.push(p); else S.personas[i] = p; tell(); };
+let lastOrd = 0; const savePersona = async p => { if (!p.ord) p.ord = lastOrd = Math.max(Date.now(), lastOrd + 1); await put('kv', { ...p, id: 'persona:' + p.id }); const i = S.personas.findIndex(x => x.id === p.id); if (i < 0) S.personas.push(p); else S.personas[i] = p; tell(); };
 const dropPersona = async id => { await del('kv', 'persona:' + id); S.personas = S.personas.filter(x => x.id !== id); tell(); };
 async function loadS() {
   const kv = await all('kv'), saved = kv.find(x => x.id === 'settings') || {}, old = saved.personas;
@@ -451,16 +451,23 @@ function systemText(c, chat) {
 }
 function build(c, chat, msgs, extra) {
   const sys = systemText(c, chat), r = chat.ratio || 1, g = cfg(chat), reserve = Math.min(g.maxTok || 1500, g.ctx / 2);
-  let left = g.ctx - reserve - estTok(sys) * r - estTok(extra || '') * r, start = msgs.length;
-  while (start > 0) { const t = estTok(fill(textOf(msgs[start - 1]), c, chat)) * r + 5; if (left - t < 0 && start < msgs.length) break; left -= t; start--; }
+  // Models only give the cached price when the start of the prompt is the same as last time. So when the
+  // chat no longer fits, drop a big piece at once and then keep that starting point, not one message per turn.
+  const room = g.ctx - reserve - estTok(sys) * r, size = msgs.map(m => estTok(fill(textOf(m), c, chat)) * r + 5), sum = a => size.slice(a).reduce((x, y) => x + y, 0);
+  let start = 0;
+  if (sum(0) > room) {
+    const was = chat.cut ? msgs.findIndex(m => m.id === chat.cut) : -1;
+    if (was > 0 && sum(was) <= room && sum(was) > room * .4) start = was;
+    else { let used = 0; start = msgs.length; while (start > 0 && (start === msgs.length || used + size[start - 1] <= room * .65)) used += size[--start]; }
+  }
   const out = [{ role: 'system', content: sys }, ...msgs.slice(start).map(m => ({ role: m.role, content: fill(textOf(m), c, chat) }))];
   if (extra) out.push({ role: 'user', content: extra });
   else if (chat.secret && chat.secret.trim() && out[out.length - 1].role === 'user') out[out.length - 1].content += '\n\n[Note to writer: nobody in the scene knows the hidden facts. Do not hint that they do.]';
   return { out, start, est: out.reduce((a, m) => a + estTok(m.content) + 4, 0) };
 }
-async function ask(messages, model, { signal, onText, onThink, gen } = {}) {
+async function ask(messages, model, { signal, onText, onThink, gen, session } = {}) {
   if (window.tryout) return window.tryout.ask(messages, { signal, onText, onThink, think: gen && gen.think });
-  const body = { model, messages, stream: true };
+  const body = { model, messages, stream: true }; if (session) body.session_id = 'nameless-' + session; // keeps one chat on one provider, where its cache is
   if (gen && gen.maxTok) body.max_tokens = gen.maxTok;
   if (gen && gen.temp !== '') body.temperature = gen.temp;
   if (gen && gen.think) body.reasoning = { effort: gen.think };
@@ -475,7 +482,7 @@ async function ask(messages, model, { signal, onText, onThink, gen } = {}) {
     if (!l.startsWith('data:')) return; const d = l.slice(5).trim(); if (!d || d === '[DONE]') return;
     let j; try { j = JSON.parse(d); } catch { return; }
     if (j.model) res.model = j.model;
-    if (j.usage) { res.ptok = j.usage.prompt_tokens || 0; res.ctok = j.usage.completion_tokens || 0; if (typeof j.usage.cost === 'number') res.cost = j.usage.cost; }
+    if (j.usage) { res.ptok = j.usage.prompt_tokens || 0; res.ctok = j.usage.completion_tokens || 0; if (typeof j.usage.cost === 'number') res.cost = j.usage.cost; const d = j.usage.prompt_tokens_details; if (d && typeof d.cached_tokens === 'number' && res.ptok) res.cached = Math.min(1, d.cached_tokens / res.ptok); }
     const ch = j.choices && j.choices[0];
     if (ch) { if (ch.finish_reason) res.finish = ch.finish_reason; const t = ch.delta || {}; if (t.content) { res.text += t.content; onText && onText(res.text); } else if ((t.reasoning || t.reasoning_details) && !res.text) onThink && onThink(); }
     if (j.error) res.error = explain(j.error.code, j.error);
@@ -562,7 +569,7 @@ async function viewChat(id, ok) {
       acts.append(ic('edit', 'Edit message', () => editMsg(m)), ic('bin', 'Delete message', () => binMsg(m, i)));
       if (!me && last && i > 0) acts.append(ic('more', 'Keep writing this message', () => run('more')));
       if (s.by) acts.append(h('span', { cls: 'cost' }, s.by));
-      if (s.cost != null) acts.append(h('span', { cls: 'cost' }, money(s.cost)));
+      if (s.cost != null) acts.append(h('span', { cls: 'cost', title: s.cached == null ? '' : 'How much of the prompt came from the cache, at the cheaper price' }, money(s.cost) + (s.cached == null ? '' : ' · ' + Math.round(s.cached * 100) + '% cached')));
     }
     const mine = meIn(c, chat), face = me ? (mine.image ? avatar(mine, 's') : null) : avatar(c, 's');
     const bub = h('div', { cls: 'b', onclick: () => { if (gen || String(getSelection())) return; open = open === m.id ? null : m.id; const y = main.scrollTop; draw(); main.scrollTop = y; } }, x, s.cut && !live && h('div', { cls: 'cut' }, s.cut));
@@ -609,18 +616,19 @@ async function viewChat(id, ok) {
     }
     const s = m.swipes[m.i]; error = null; let doneOk;
     const g = gen = { ctl: new AbortController(), m, done: new Promise(r => doneOk = r) };
-    const b = build(c, chat, hist, extra); draw(); bottom();
+    const b = build(c, chat, hist, extra); chat.cut = b.start > 0 && hist[b.start] ? hist[b.start].id : ''; draw(); bottom();
     const glue = t => base ? base + (/\s$/.test(base) || /^[\s.,!?;:'’”"]/.test(t) ? '' : ' ') + t.replace(/^\s+/, x => x.includes('\n') ? x : '') : t;
     let lastSave = Date.now(), raf = 0;
     const paint = () => { raf = 0; if (g.gone || !g.x) return; const st = near(); g.x.innerHTML = renderText(fill(s.text, c, chat)); if (st) bottom(); };
     let res;
     try {
-      res = await ask(b.out, model(), { gen: cfg(chat), signal: g.ctl.signal, onThink: () => { if (g.x && !s.text && !g.gone) g.x.innerHTML = '<span class="think">Thinking…</span>'; }, onText: t => { s.text = glue(t); if (!raf) raf = requestAnimationFrame(paint); if (Date.now() - lastSave > 2500) { lastSave = Date.now(); put('logs', log).catch(() => {}); } } });
+      res = await ask(b.out, model(), { session: id, gen: cfg(chat), signal: g.ctl.signal, onThink: () => { if (g.x && !s.text && !g.gone) g.x.innerHTML = '<span class="think">Thinking…</span>'; }, onText: t => { s.text = glue(t); if (!raf) raf = requestAnimationFrame(paint); if (Date.now() - lastSave > 2500) { lastSave = Date.now(); put('logs', log).catch(() => {}); } } });
     } catch (e) { res = { text: '', error: e.name === 'AbortError' ? null : e.message, stopped: e.name === 'AbortError' }; }
     cancelAnimationFrame(raf);
     if (res.text) {
       s.text = glue(res.text).trimEnd(); delete s.cut;
       if (res.by) s.by = res.by;
+      if (res.cached != null) s.cached = res.cached;
       if (res.cost != null) s.cost = (s.cost || 0) + res.cost;
       if (res.error) s.cut = res.error + ' You can keep writing it with the arrow below.';
       else if (res.finish === 'length') s.cut = 'Hit the length limit. The arrow below keeps writing.';
@@ -645,7 +653,7 @@ async function viewChat(id, ok) {
       const tmp = { ...chat, memory: mem.value, secret: sec.value };
       const ask1 = `[Stop the roleplay. Write updated memory notes for this story so it can continue after the early messages are forgotten.${mem.value.trim() ? ' Start from the existing memory notes and keep everything in them that still matters.' : ''} Cover: events in order, how each relationship stands now, promises, lies, injuries, objects and places that matter, and where the scene is right now. For important facts, say who knows them. Only write what actually happened, no guesses about feelings nobody showed. Short plain lines, under 500 words. Output only the notes.]`;
       try {
-        const q = build(c, tmp, msgs, ask1), r = await ask(q.out, model(), { signal: ctl.signal });
+        const q = build(c, tmp, msgs, ask1), r = await ask(q.out, model(), { session: id, signal: ctl.signal });
         if (r.cost) { chat.cost = (chat.cost || 0) + r.cost; await addSpend(r.cost); }
         if (r.finish === 'stopped') return; if (r.error || !r.text) throw new Error(r.error || 'The model sent back nothing.');
         const d = area(r.text.trim(), true);
