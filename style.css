@@ -68,11 +68,11 @@ header.chat { border: 0; }
 .msg.me { justify-content: flex-end; } .msg.me .w { max-width: 82%; display: flex; flex-direction: column; align-items: flex-end; }
 .msg .b { background: var(--raised); border-radius: 20px; padding: 11px 15px; cursor: pointer; }
 .walled .msg .b { opacity: .94; }
-.msg.me .b { background: var(--mine); } .msg.me .x, .msg.me .x q { color: var(--on-mine); }
+.msg.me .b { background: var(--mine); } .msg.me .x, .msg.me .x q, .msg.me .x i { color: var(--on-mine); }
 .msg .x { font-size: var(--read); line-height: 1.55; color: var(--action); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .msg .x p { margin: 0 0 .85em; } .msg .x p:last-child { margin: 0; }
 .msg .x q { quotes: none; color: var(--speech); } .msg .x q::before, .msg .x q::after { content: none; }
-.msg .x em { font-style: italic; } .msg .x strong { color: var(--speech); }
+.msg .x em { font-style: italic; } .msg .x i { font-style: italic; color: var(--speech); } .msg .x strong { color: var(--speech); }
 .acts { display: flex; align-items: center; color: var(--soft); font-size: 13px; padding: 0 6px; }
 .walled .acts { background: var(--bg); border-radius: 20px; margin-top: 6px; width: fit-content; }
 .acts .ic { width: 42px; height: 42px; } .acts .ic svg { width: 18px; height: 18px; }

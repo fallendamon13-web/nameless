@@ -370,7 +370,7 @@ async function newChat(c) {
 }
 const fill = (t, c, chat) => (t || '').replace(/\{\{user\}\}/gi, () => meIn(c, chat).name || 'User').replace(/\{\{char\}\}/gi, () => c.chatName || c.name);
 const textOf = m => m.swipes[m.i].text;
-const snip = (m, c, chat) => fill(textOf(m), c, chat).replace(/[*_]/g, '').replace(/\s+/g, ' ').slice(0, 160);
+const snip = (m, c, chat) => fill(textOf(m), c, chat).replace(/[*_`]/g, '').replace(/\s+/g, ' ').slice(0, 160);
 
 async function shrink(file, max) {
   const url = URL.createObjectURL(file);
@@ -496,7 +496,9 @@ function renderText(t) {
   const esc = t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return esc.trim().split(/\n\s*\n+/).map(p => '<p>' + p
     .replace(/"([^"\n]+)"|“([^”\n]+)”/g, m => '<q>' + m + '</q>')
-    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*\n]+)\*/g, '<em>$1</em>').replace(/\n/g, '<br>') + '</p>').join('');
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+    // `thoughts`; one still being written has no closing mark yet
+    .replace(/(`+)([^`\n]+)(`+|$)/gm, '<i>$2</i>').replace(/\n/g, '<br>') + '</p>').join('');
 }
 
 /* ---------- chat ---------- */
