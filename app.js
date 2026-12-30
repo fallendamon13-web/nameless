@@ -173,6 +173,13 @@ function avatar(c, size) {
   if (c && c.image) return h('img', { cls: 'av ' + (size || ''), src: size !== 'l' && c.thumb || c.image, alt: '' });
   return h('div', { cls: 'av ' + (size || ''), 'aria-hidden': 'true' }, ((c && c.name) || '?')[0].toUpperCase());
 }
+// tap a picture to see it whole; tap anywhere to close
+function photo(p) {
+  const was = document.activeElement, x = h('div', { cls: 'photo', role: 'dialog', 'aria-label': p.name || 'Picture', tabindex: '-1' }, h('img', { src: p.image, alt: p.name || '' }), h('p', {}, p.name || ''), ic('close', 'Close', null));
+  const end = () => { x.remove(); removeEventListener('hashchange', end); if (was && was.isConnected) was.focus({ preventScroll: true }); };
+  x.addEventListener('click', end); x.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); end(); } }); addEventListener('hashchange', end); document.body.append(x); x.focus();
+}
+const face = (p, size) => p.image ? h('button', { cls: 'see', type: 'button', 'aria-label': 'See picture of ' + (p.name || 'this persona'), onclick: () => photo(p) }, avatar(p, size)) : avatar(p, size);
 function field(label, hint, input, count) {
   const n = h('i'); const el = h('label', { cls: 'f' }, h('b', {}, label, n), hint && h('small', {}, hint), input);
   if (count) { const f = () => n.textContent = '~' + estTok(input.value) + ' tokens'; input.addEventListener('input', f); f(); }
@@ -326,7 +333,7 @@ async function viewChar(id, ok) {
     out.replaceChildren(...(l.length ? byWeek(l, x => x.updated, a => a.map(x => { const me = meIn(c, x); return h('button', { cls: 'story', onclick: () => go('chat/' + x.id) }, x.title && h('b', {}, x.title), h('span', { cls: 'last' }, x.last || 'Empty chat'), h('small', {}, me.image && avatar(me, 'xs'), me.name && h('span', {}, 'as ' + me.name), h('span', {}, [x.n != null && plural(x.n, 'message'), day(x.updated), x.cost ? money(x.cost) : ''].filter(Boolean).join(' · ')))); })).flat(9) : [h('p', { cls: 'empty' }, mine.length ? 'Nothing matches that.' : 'No chats yet.')])); };
   const find = async v => { q = v; draw(); if (v && !loaded) { loaded = Promise.all(mine.map(async x => { const g = await get('logs', x.id); texts[x.id] = g ? g.msgs.map(m => textOf(m)).join(' ') : ''; })); await loaded; if (ok()) draw(); } };
   page(c.name, () => go(prev === 'chats' ? 'chats' : ''), ic('edit', 'Edit ' + c.name, () => go('edit/' + id)),
-    h('div', { cls: 'hero' }, c.image ? h('img', { src: c.image, alt: '' }) : h('span', { cls: 'noimg' }, c.name[0]), h('div', {}, h('h1', {}, c.name), h('p', { cls: 'hint' }, [c.kind === 'world' && 'World', plural(mine.length, 'chat'), kilo(tokensOf(c)) + ' tokens'].filter(Boolean).join(' · ')), c.tagline && h('p', {}, fill(c.tagline, c)), (c.tags || []).length > 0 && h('p', { cls: 'hint' }, c.tags.join(', ')))),
+    h('div', { cls: 'hero' }, c.image ? h('button', { cls: 'see', type: 'button', 'aria-label': 'See picture of ' + c.name, onclick: () => photo(c) }, h('img', { src: c.image, alt: '' })) : h('span', { cls: 'noimg' }, c.name[0]), h('div', {}, h('h1', {}, c.name), h('p', { cls: 'hint' }, [c.kind === 'world' && 'World', plural(mine.length, 'chat'), kilo(tokensOf(c)) + ' tokens'].filter(Boolean).join(' · ')), c.tagline && h('p', {}, fill(c.tagline, c)), (c.tags || []).length > 0 && h('p', { cls: 'hint' }, c.tags.join(', ')))),
     c.bio && h('details', { open: !mine.length }, h('summary', {}, 'Bio'), bio),
     mine.length > 2 && searchBox('Search these chats', '', find), out);
   $('#app').append(h('div', { cls: 'bar foot' }, h('div', { cls: 'in' }, mine.length > 0 && h('button', { cls: 'btn', onclick: () => go('chat/' + mine[0].id) }, 'Continue'), h('button', { cls: 'btn main', onclick: () => newChat(c) }, 'Start new chat'))));
@@ -536,7 +543,7 @@ async function viewChat(id, ok) {
   }
   const drawSend = () => sendB.replaceChildren(gen ? ic('stop', 'Stop', () => gen.ctl.abort(), 'send') : ic('send', 'Send', send, 'send'));
   $('#app').replaceChildren(
-    h('header', { cls: 'chat' }, ic('back', 'Back', () => go(from === '' ? 'char/' + c.id : from)), avatar(c, 's'), h('button', { cls: 'mid', onclick: chatSheet }, h('h1', {}, c.name), sub), capt(ic('book', 'Memory', memorySheet), 'Memory'), capt(ic('gear', 'Chat settings', chatSheet), 'Settings')),
+    h('header', { cls: 'chat' }, ic('back', 'Back', () => go(from === '' ? 'char/' + c.id : from)), face(c, 's'), h('button', { cls: 'mid', onclick: chatSheet }, h('h1', {}, c.name), sub), capt(ic('book', 'Memory', memorySheet), 'Memory'), capt(ic('gear', 'Chat settings', chatSheet), 'Settings')),
     main, h('div', { cls: 'bar chat' }, nudge, h('div', { cls: 'in' }, whoB, box, sendB))); drawWho();
   leave = async () => { const g = gen; if (g) { g.gone = true; g.ctl.abort(); await g.done; } else await put('chats', chat).catch(() => {}); };
   const near = () => main.scrollHeight - main.scrollTop - main.clientHeight < 120;
@@ -574,9 +581,9 @@ async function viewChat(id, ok) {
       if (s.by) acts.append(h('span', { cls: 'cost' }, s.by));
       if (s.cost != null) acts.append(h('span', { cls: 'cost', title: s.cached == null ? '' : 'How much of the prompt came from the cache, at the cheaper price' }, money(s.cost) + (s.cached == null ? '' : ' · ' + Math.round(s.cached * 100) + '% cached')));
     }
-    const mine = meIn(c, chat), face = me ? (mine.image ? avatar(mine, 's') : null) : avatar(c, 's');
+    const mine = meIn(c, chat), pic = me ? (mine.image ? face(mine, 's') : null) : face(c, 's');
     const bub = h('div', { cls: 'b', onclick: () => { if (gen || String(getSelection())) return; open = open === m.id ? null : m.id; const y = main.scrollTop; draw(); main.scrollTop = y; } }, x, s.cut && !live && h('div', { cls: 'cut' }, s.cut));
-    return h('div', { cls: 'msg' + (me ? ' me' : '') }, !me && face, h('div', { cls: 'w' }, bub, showActs && acts), me && face);
+    return h('div', { cls: 'msg' + (me ? ' me' : '') }, !me && pic, h('div', { cls: 'w' }, bub, showActs && acts), me && pic);
   }
   // go back to a moment: her message stays as the last one, yours returns to the box so you can change it
   function fromHere(m, i) {

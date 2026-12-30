@@ -132,7 +132,7 @@ const Sync = (() => {
   async function connect(token) {
     st = { token }; 
     try {
-      const me = (await api('/user')).login; let r;
+      let me, r; try { me = (await api('/user')).login; } catch (e) { if (e.status === 401) throw fail('GitHub doesn’t know this token. Check that you copied all of it. It starts with github_pat_'); throw e; }
       try { r = await api(`/repos/${me}/${REPO}`); } catch (e) { if (e.status === 404 || e.status === 403) throw fail(`This token can’t see a repo called ${REPO} on ${me}. Check step 1, and that the token was given access to it in step 2.`); throw e; }
       if (!r.private) throw fail(`${REPO} is public, so anyone could read your chats. Make it private on GitHub first.`);
       st = { token, repo: r.full_name, branch: r.default_branch || 'main', base: {}, head: '' }; await keep();
