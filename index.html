@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https://openrouter.ai; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' https://openrouter.ai https://api.github.com; object-src 'none'; base-uri 'none'">
 <title>Nameless</title>
 <meta name="theme-color" content="#232122">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -24,6 +24,7 @@
 <div id="sheet" hidden></div>
 <div id="ask" hidden></div>
 <div id="toast" role="status" hidden></div>
+<script src="sync.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

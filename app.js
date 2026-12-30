@@ -50,8 +50,11 @@ async function tx(store, mode, fn) {
 }
 const all = s => tx(s, 'readonly', o => o.getAll());
 const get = (s, id) => tx(s, 'readonly', o => o.get(id));
-const put = (s, v) => tx(s, 'readwrite', o => o.put(v)).catch(e => { toast('Could not save. Your phone may be out of space.'); throw e; });
-const del = (s, id) => tx(s, 'readwrite', o => o.delete(id));
+let writing = 0; // more than 0 while a reply is being written
+const poke = (s, id) => { if (typeof Sync !== 'undefined') Sync.poke(s, id); };
+const put = (s, v) => tx(s, 'readwrite', o => o.put(v)).then(x => { poke(s, v.id); return x; }).catch(e => { toast('Could not save. Your phone may be out of space.'); throw e; });
+const del = async (s, id) => { if (typeof Sync !== 'undefined') await Sync.gone(s, id); return erase(s, id); };
+const erase = (s, id) => tx(s, 'readwrite', o => o.delete(id)).then(x => { poke(s, id); return x; });
 
 const RULES = `You are writing a long, immersive roleplay with {{user}}. You play {{char}} and everyone else in the story except {{user}}. All characters are adults.
 
@@ -95,7 +98,7 @@ async function loadS() {
   spend = kv.find(x => x.id === 'spend') || spend;
 }
 // another window changed something: take its version instead of overwriting it later
-let chan = null; try { chan = new BroadcastChannel('nameless'); chan.onmessage = () => loadS().then(() => { drawNav().catch(() => {}); if (location.hash === '#personas' || !location.hash.slice(1)) route(); }).catch(() => {}); } catch {}
+let chan = null; try { chan = new BroadcastChannel('nameless'); chan.onmessage = e => e.data && e.data.pulled && typeof Sync !== 'undefined' && !writing ? Sync.refresh(e.data.pulled).catch(() => {}) : loadS().then(() => { drawNav().catch(() => {}); if (location.hash === '#personas' || !location.hash.slice(1)) route(); }).catch(() => {}); } catch {}
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') loadS().catch(() => {}); });
 const hash = t => { let x = 5381; for (const c of t) x = (x * 33 ^ c.codePointAt(0)) >>> 0; return x; };
 // brings settings from older versions up to date
@@ -351,7 +354,7 @@ function viewPersona(id) {
   let image = p.image, thumb = p.thumb, dirty = false; const name = inp(p.name), note = inp(p.note, { placeholder: 'the detective, the widow…' }), desc = area(p.desc, true), pic = h('div'), rm = h('button', { cls: 'btn', onclick: () => { image = thumb = ''; dirty = true; draw(); } }, 'Remove');
   const draw = () => { pic.replaceChildren(avatar({ image, name: name.value }, 'l')); rm.hidden = !image; };
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { if (!file.files[0]) return; try { image = await shrink(file.files[0], 600); thumb = await shrink(file.files[0], 160); dirty = true; draw(); } catch { toast('That picture didn’t open. Try a JPG or PNG.'); } } });
-  const save = async () => { if (!name.value.trim()) { toast('It needs a name first.'); return name.focus(); } Object.assign(p, { name: name.value.trim(), note: note.value.trim(), desc: desc.value, image, thumb }); await savePersona(p); if (isNew && S.personas.length === 1) { S.personaId = p.id; await saveS(); } toast('Saved'); go('personas'); };
+  const save = async () => { if (!name.value.trim()) { toast('It needs a name first.'); return name.focus(); } Object.assign(p, { name: name.value.trim(), note: note.value.trim(), desc: desc.value, image, thumb, mod: Date.now() }); await savePersona(p); if (isNew && S.personas.length === 1) { S.personaId = p.id; await saveS(); } toast('Saved'); go('personas'); };
   page(isNew ? 'New persona' : p.name || 'Persona', async () => { if (!dirty || await sure('Leave without saving?')) go('personas'); }, h('button', { cls: 'link', onclick: save }, 'Save'), pic, file, h('div', { cls: 'pair' }, h('button', { cls: 'btn', onclick: () => file.click() }, 'Choose picture'), rm),
     field('Name', 'This is what {{user}} turns into.', name), field('Label', 'Only for you, to tell personas with the same name apart.', note), field('Description', 'Looks, personality, history. The model sees it, the characters don’t.', desc, true), h('button', { cls: 'btn main', onclick: save }, 'Save'),
     !isNew && h('button', { cls: 'btn', onclick: async e => { S.personaId = S.personaId === p.id ? '' : p.id; await saveS(); e.target.textContent = S.personaId === p.id ? 'This is your default. Tap to undo' : 'Make this my default'; } }, S.personaId === p.id ? 'This is your default. Tap to undo' : 'Make this my default'),
@@ -409,7 +412,7 @@ async function viewEdit(id, ok) {
   const bio = bioEditor(c.bio, () => dirty = true);
   const save = async () => {
     if (!name.value.trim()) { toast('It needs a name first.'); name.focus(); return; }
-    Object.assign(c, { name: name.value.trim(), chatName: chatName.value.trim(), tagline: tagline.value.trim(), personality: pers.value, scenario: scen.value, userRole: role.value, image, thumb, bio: bio.value(), kind, theme, tags: tagList(tags.value),
+    Object.assign(c, { name: name.value.trim(), chatName: chatName.value.trim(), tagline: tagline.value.trim(), personality: pers.value, scenario: scen.value, userRole: role.value, image, thumb, bio: bio.value(), kind, theme, mod: Date.now(), tags: tagList(tags.value),
       intros: [...introBox.querySelectorAll('textarea')].map(t => t.value).filter(t => t.trim()),
       side: [...sideBox.children].map(k => ({ name: k.querySelector('input').value.trim(), tags: tagList(k.querySelector('[data-tags]').value), desc: k.querySelector('textarea').value })).filter(x => x.name || x.desc.trim() || x.tags.length) });
     if (wall) await put('kv', { id: 'wall:' + c.id, ...wall }); else await del('kv', 'wall:' + c.id);
@@ -521,7 +524,7 @@ async function viewChat(id, ok) {
   const box = h('textarea', { rows: 1, placeholder: 'Message ' + (c.kind !== 'world' && c.chatName || c.name), 'aria-label': 'Message ' + c.name });
   box.value = chat.draft || '';
   const grow = () => { box.style.height = 'auto'; box.style.height = Math.min(box.scrollHeight + 2, innerHeight * .38) + 'px'; };
-  let draftT; box.addEventListener('input', () => { grow(); chat.draft = box.value; clearTimeout(draftT); draftT = setTimeout(() => { if (!gen) put('chats', chat).catch(() => {}); }, 700); });
+  let draftT; box.addEventListener('input', () => { grow(); chat.draft = box.value; clearTimeout(draftT); draftT = setTimeout(() => { if (!gen && box.isConnected) put('chats', chat).catch(() => {}); }, 700); });
   box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer:fine)').matches && !e.isComposing) { e.preventDefault(); send(); } });
   const nudge = h('div', { cls: 'nudge', hidden: true }, h('span', {}, 'This chat is getting too long to remember. Save the story so far?'), h('button', { cls: 'pill', 'aria-pressed': 'true', onclick: () => memorySheet() }, 'Open Memory'), h('button', { cls: 'link', onclick: () => { chat.memN = msgs.length; put('chats', chat).catch(() => {}); nudge.hidden = true; } }, 'Later'));
   const sendB = h('span'), whoB = h('button', { cls: 'whob', type: 'button', onclick: () => personaSheet() });
@@ -593,6 +596,7 @@ async function viewChat(id, ok) {
   }
   async function ready() {
     if (gen) return false;
+    if (typeof Sync !== 'undefined' && Sync.on) { await Sync.fresh(); if (!box.isConnected || gen) return false; }
     if (!window.tryout && (!S.key || !model())) { toast(!S.key ? 'Add your OpenRouter key first.' : 'Pick a model first.'); go('settings'); return false; }
     if (+S.daily && spentToday() >= +S.daily && warned !== today()) { if (!await sure(`You’ve spent ${money(spentToday())} today, past your ${money(+S.daily)} limit. Keep going?`)) return false; warned = today(); }
     return true;
@@ -601,7 +605,7 @@ async function viewChat(id, ok) {
     const t = box.value.trim(); if (gen) return;
     if (!t) { if (msgs.length && msgs[msgs.length - 1].role === 'user') return run('reply'); return toast('Write something first.'); }
     if (!await ready()) return;
-    msgs.push({ id: uid(), role: 'user', i: 0, swipes: [{ text: t }] }); box.value = ''; chat.draft = ''; grow(); await save(); run('reply', true);
+    writing++; try { msgs.push({ id: uid(), role: 'user', i: 0, swipes: [{ text: t }] }); box.value = ''; chat.draft = ''; grow(); await save(); run('reply', true); } finally { writing--; }
   }
   // reply = new message, swipe = another version of the last one, more = continue the last one
   async function run(mode, checked) {
@@ -615,7 +619,7 @@ async function viewChat(id, ok) {
       else { hist = msgs.slice(); base = textOf(m); extra = '[Note to writer: your last message was cut off or should go on. Continue it from its exact last word. Do not repeat anything or start over.]'; }
     }
     const s = m.swipes[m.i]; error = null; let doneOk;
-    const g = gen = { ctl: new AbortController(), m, done: new Promise(r => doneOk = r) };
+    writing++; const g = gen = { ctl: new AbortController(), m, done: new Promise(r => doneOk = r) };
     const b = build(c, chat, hist, extra); chat.cut = b.start > 0 && hist[b.start] ? hist[b.start].id : ''; draw(); bottom();
     const glue = t => base ? base + (/\s$/.test(base) || /^[\s.,!?;:'’”"]/.test(t) ? '' : ' ') + t.replace(/^\s+/, x => x.includes('\n') ? x : '') : t;
     let lastSave = Date.now(), raf = 0;
@@ -640,7 +644,7 @@ async function viewChat(id, ok) {
     if (res.cost) { chat.cost = (chat.cost || 0) + res.cost; await addSpend(res.cost).catch(() => {}); }
     if (res.ptok && b.est) chat.ratio = Math.min(2.2, Math.max(.6, res.ptok / b.est));
     await save().catch(() => {}); drawNav().catch(() => {});
-    gen = null; if (!g.gone) { const st = near(), y = main.scrollTop; draw(); if (st) bottom(); else main.scrollTop = y; }
+    gen = null; writing--; if (!g.gone) { const st = near(), y = main.scrollTop; draw(); if (st) bottom(); else main.scrollTop = y; }
     doneOk();
   }
   function memorySheet() {
@@ -703,6 +707,7 @@ async function viewSettings(_, ok) {
     h('h2', {}, 'Writing rules'), field('Rules for every character', '{{char}} and {{user}} are swapped for the names in each chat. Change anything you like.', rules, true),
     h('button', { cls: 'link', onclick: async () => { if (await sure('Put back the original rules?')) rules.value = RULES; } }, 'Put back the original rules'),
     h('h2', {}, 'Defaults for every chat'), h('p', { cls: 'hint' }, 'You can change these for one chat too. Moving a slider overrides that part of your preset.'), genSliders(g), field('Daily limit in dollars', 'The app asks before going past this. 0 turns it off.', daily),
+    typeof Sync !== 'undefined' && [h('h2', {}, 'Sync between devices'), Sync.panel()],
     h('h2', {}, 'Backup'), h('p', { cls: 'hint' }, S.lastBackup ? 'Last backup ' + new Date(S.lastBackup).toLocaleDateString() : 'No backup yet.'), h('button', { cls: 'btn', onclick: async () => { await store(); backup(); } }, 'Back up everything'), h('button', { cls: 'btn', onclick: () => file.click() }, 'Restore a backup'), file);
   drawList(); drawCustom();
   // save while typing, so closing the window right after pasting a key loses nothing
@@ -747,5 +752,5 @@ if (window.visualViewport) { const f = () => { const v = visualViewport, kb = in
   if (window.tryout) await window.tryout.seed();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   if ('serviceWorker' in navigator && !window.tryout) navigator.serviceWorker.register('sw.js').catch(() => {});
-  route();
+  route(); if (typeof Sync !== 'undefined') Sync.start().catch(() => {});
 })();
