@@ -674,10 +674,11 @@ async function viewSettings(_, ok) {
   const rules = area(S.rules, true), g = { temp: S.temp, ctx: S.ctx, maxTok: S.maxTok, think: S.think }, daily = inp(S.daily, { inputmode: 'decimal' });
   const list = h('div'), dl = h('datalist', { id: 'ml' }), add = inp('', { list: 'ml', placeholder: '@preset/your-preset or a model ID', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Model or preset to add' });
   const drawList = () => list.replaceChildren(...S.models.map(m => h('div', { cls: 'row' }, h('button', { cls: 't', style: 'text-align:left;min-height:44px', 'aria-pressed': String(S.model === m), onclick: () => { S.model = m; saveS(); drawList(); } }, h('b', {}, m), h('span', { cls: 'd' }, S.model === m ? 'In use' : 'Tap to use')), ic('close', 'Remove ' + m, () => { S.models = S.models.filter(x => x !== m); if (S.model === m) S.model = S.models[0] || ''; saveS(); drawList(); }))));
-  const addModel = () => { let v = add.value.trim(); if (!v) return; if (!v.includes('/')) v = '@preset/' + v.replace(/^@/, ''); if (!S.models.includes(v)) S.models.push(v); S.model = v; add.value = ''; saveS(); drawList(); };
+  const addModel = () => { let v = add.value.trim(); if (!v) return; if (!v.includes('/')) v = '@preset/' + v.replace(/^@/, ''); if (!S.models.includes(v)) S.models.push(v); S.model = v; add.value = ''; drawList(); toast('Model added'); return saveS(); };
+  add.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addModel(); } });
   const now = () => ({ key: key.value.trim(), rules: rules.value, temp: g.temp, think: g.think, ctx: +g.ctx || 32000, maxTok: g.maxTok || '', daily: parseFloat(String(daily.value).replace(',', '.')) || 0 }); let first = now();
   const store = async () => { const v = now(); let hit = false; for (const k in v) if (v[k] !== first[k]) { S[k] = v[k]; hit = true; } first = v; if (hit) await saveS(); };
-  leave = store;
+  leave = async () => { if (add.value.trim()) await addModel(); await store(); };
   const test = async () => {
     await store(); if (!S.key) return status.textContent = 'Paste a key first.'; status.textContent = 'Checking…';
     try { const r = await fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: 'Bearer ' + S.key } }); if (!r.ok) return status.textContent = explain(r.status); const d = (await r.json()).data || {}; status.textContent = 'Connected. ' + (d.limit == null ? 'This key has no spending limit. You can set one on OpenRouter.' : `${money(d.limit_remaining)} left of this key’s ${money(d.limit)} limit.`); } catch { status.textContent = 'Couldn’t reach OpenRouter. Check your internet.'; }
