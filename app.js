@@ -332,25 +332,18 @@ async function viewChar(id, ok) {
 const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /* ---------- personas ---------- */
-// pick a persona by her picture; el.value is the chosen id, '' = the default
-function facePicker(value, fallback, fallbackText) {
-  const el = h('div', { cls: 'f facep' }), open = h('button', { type: 'button', cls: 'facenow', 'aria-expanded': 'false' }), wall = h('div', { hidden: true }), tiles = h('div', { cls: 'faces' }); let q = '';
-  if (!S.personas.some(p => p.id === value)) value = '';
-  const pic = p => p.image ? h('img', { src: p.image, alt: '', loading: 'lazy' }) : h('span', { cls: 'noimg' }, (p.name || '?')[0]);
-  const now = () => { const p = S.personas.find(x => x.id === value) || fallback; open.replaceChildren(pic(p), h('span', {}, h('b', {}, p.name || 'Nobody yet'), h('small', {}, value ? p.note || '' : fallbackText)), h('i', {}, wall.hidden ? 'Change' : 'Close')); };
-  const flip = v => { wall.hidden = v; open.setAttribute('aria-expanded', String(!v)); now(); };
-  const tile = (id, p, text) => h('button', { type: 'button', 'aria-pressed': String(value === id), title: pname(p), 'aria-label': id ? pname(p) : text, onclick: () => { value = id; draw(); flip(true); open.focus(); el.dispatchEvent(new Event('input', { bubbles: true })); } }, pic(p), h('small', {}, text));
-  const draw = () => { tiles.replaceChildren(...(q ? [] : [tile('', fallback, fallbackText)]), ...S.personas.filter(p => !q || (pname(p) + ' ' + p.desc).toLowerCase().includes(q)).map(p => tile(p.id, p, p.note || p.name))); };
-  open.addEventListener('click', () => { flip(!wall.hidden); if (!wall.hidden) { const t = tiles.querySelector('[aria-pressed=true]'); if (t) t.scrollIntoView({ block: 'nearest' }); } });
-  if (S.personas.length > 8) { const f = searchBox('Search her description', '', v => { q = v; draw(); }); f.addEventListener('input', e => e.stopPropagation()); wall.append(f); }
-  wall.append(tiles); el.append(h('b', {}, 'You play as'), open, wall); draw(); now();
-  Object.defineProperty(el, 'value', { get: () => value }); return el;
+// pictures of every persona; tapping one picks it
+function faceWall(now, pick) {
+  let q = ''; const tiles = h('div', { cls: 'faces' });
+  const draw = () => tiles.replaceChildren(...S.personas.filter(p => !q || (pname(p) + ' ' + p.desc).toLowerCase().includes(q)).map(p => h('button', { type: 'button', 'aria-pressed': String(now === p.id), title: pname(p), 'aria-label': 'Play as ' + pname(p), onclick: () => pick(p.id) }, p.image ? h('img', { src: p.image, alt: '', loading: 'lazy' }) : h('span', { cls: 'noimg' }, (p.name || '?')[0]), h('small', {}, p.note || p.name))));
+  draw(); requestAnimationFrame(() => { const t = tiles.querySelector('[aria-pressed=true]'); if (t) t.scrollIntoView({ block: 'nearest' }); });
+  return h('div', { cls: 'facep' }, S.personas.length > 8 && searchBox('Search her description', '', v => { q = v; draw(); }), tiles);
 }
 function viewPersonas() {
   let q = ''; const out = h('div');
   const draw = () => { const l = S.personas.filter(p => !q || (p.name + ' ' + (p.note || '') + ' ' + p.desc).toLowerCase().includes(q));
     out.replaceChildren(...(l.length ? [h('div', { cls: 'faces big' }, l.map(p => h('button', { title: pname(p), 'aria-label': 'Edit ' + pname(p), onclick: () => go('persona/' + p.id) }, p.image ? h('img', { src: p.image, alt: '', loading: 'lazy' }) : h('span', { cls: 'noimg' }, (p.name || '?')[0]), h('b', {}, p.name || 'No name'), h('small', {}, p.note || p.desc.slice(0, 60)), S.personaId === p.id && h('em', {}, 'Default'))))] : [h('p', { cls: 'empty' }, S.personas.length ? 'Nothing matches that.' : 'This is who {{user}} is. Make one persona for everything, or a different one for each story.')])); };
-  page('Personas', null, null, S.personas.length > 5 && searchBox('Search', '', v => { q = v; draw(); }), S.personas.length > 0 && h('p', { cls: 'hint' }, 'Tap one to edit her. The default is used everywhere, unless a character or chat has its own.'), out, h('button', { cls: 'btn main', onclick: () => go('persona/new') }, 'New persona'));
+  page('Personas', null, null, S.personas.length > 5 && searchBox('Search', '', v => { q = v; draw(); }), S.personas.length > 0 && h('p', { cls: 'hint' }, 'Tap one to edit her. The default is used until you pick someone else next to the message box.'), out, h('button', { cls: 'btn main', onclick: () => go('persona/new') }, 'New persona'));
   draw();
 }
 function viewPersona(id) {
@@ -369,8 +362,10 @@ async function newChat(c) {
   const t = Date.now(), id = uid();
   const intros = (c.intros || []).filter(x => x.trim());
   const msgs = intros.length ? [{ id: uid(), role: 'assistant', i: 0, swipes: intros.map(x => ({ text: x })) }] : [];
+  // a new chat starts with the persona she last used with this character
+  const lastChat = (await all('chats')).filter(x => x.charId === c.id && x.personaId && S.personas.some(p => p.id === x.personaId)).sort((a, b) => b.updated - a.updated)[0], personaId = lastChat ? lastChat.personaId : '';
   await put('logs', { id, msgs });
-  await put('chats', { id, charId: c.id, title: '', created: t, updated: t, memory: '', secret: '', model: '', cost: 0, ratio: 1, n: msgs.length, last: msgs.length ? snip(msgs[0], c) : '' });
+  await put('chats', { id, charId: c.id, personaId, title: '', created: t, updated: t, memory: '', secret: '', model: '', cost: 0, ratio: 1, n: msgs.length, last: msgs.length ? snip(msgs[0], c, { personaId }) : '' });
   go('chat/' + id);
 }
 const fill = (t, c, chat) => (t || '').replace(/\{\{user\}\}/gi, () => meIn(c, chat).name || 'User').replace(/\{\{char\}\}/gi, () => c.chatName || c.name);
@@ -411,10 +406,10 @@ async function viewEdit(id, ok) {
   const addSide = v => { const n = inp(v.name, { placeholder: 'Name', 'aria-label': 'Side character name' }), d = area(v.desc, false, 'Who they are, what they want, how they talk'); d.setAttribute('aria-label', 'Side character description'); const g = inp((v.tags || []).join(', '), { placeholder: 'Tags, separated by commas', 'aria-label': 'Side character tags', autocapitalize: 'off', 'data-tags': '1' }); const card = h('div', { cls: 'card' }, n, g, d, h('button', { cls: 'link', type: 'button', onclick: async () => { if (!(n.value + d.value).trim() || await sure('Remove this character?')) { card.remove(); dirty = true; } } }, 'Remove')); sideBox.append(card); };
   (c.intros && c.intros.length ? c.intros : ['']).forEach(addIntro); (c.side || []).forEach(addSide);
   const done = back0.startsWith('chat/') ? back0 : 'char/' + c.id;
-  const bio = bioEditor(c.bio, () => dirty = true), who = facePicker(c.personaId || '', meIn(), 'My default');
+  const bio = bioEditor(c.bio, () => dirty = true);
   const save = async () => {
     if (!name.value.trim()) { toast('It needs a name first.'); name.focus(); return; }
-    Object.assign(c, { name: name.value.trim(), chatName: chatName.value.trim(), tagline: tagline.value.trim(), personality: pers.value, scenario: scen.value, userRole: role.value, image, thumb, bio: bio.value(), personaId: who.value, kind, theme, tags: tagList(tags.value),
+    Object.assign(c, { name: name.value.trim(), chatName: chatName.value.trim(), tagline: tagline.value.trim(), personality: pers.value, scenario: scen.value, userRole: role.value, image, thumb, bio: bio.value(), kind, theme, tags: tagList(tags.value),
       intros: [...introBox.querySelectorAll('textarea')].map(t => t.value).filter(t => t.trim()),
       side: [...sideBox.children].map(k => ({ name: k.querySelector('input').value.trim(), tags: tagList(k.querySelector('[data-tags]').value), desc: k.querySelector('textarea').value })).filter(x => x.name || x.desc.trim() || x.tags.length) });
     if (wall) await put('kv', { id: 'wall:' + c.id, ...wall }); else await del('kv', 'wall:' + c.id);
@@ -427,7 +422,7 @@ async function viewEdit(id, ok) {
     seg, pic, file, h('button', { cls: 'btn', onclick: () => file.click() }, 'Choose picture'),
     field('Name', 'The title on your list.', name), field('Name in the story', 'What {{char}} turns into. Leave empty if it’s the same.', chatName), field('Short line', 'Only you see this, on the list.', tagline), field('Tags', 'For sorting your list. Separate with commas.', tags), bio.el,
     fieldX(L.pers, L.persH, pers), fieldX(L.scen, null, scen),
-    who, field('Your role in this story', 'Who {{user}} is here, on top of the persona. Can stay empty.', role, true),
+    field('Your role in this story', 'Who {{user}} is here, on top of the persona. Can stay empty.', role, true),
     L.side, L.sideH, sideBox, h('button', { cls: 'btn', onclick: () => { addSide({}); dirty = true; } }, 'Add someone'),
     h('h2', {}, 'Opening messages'), h('p', { cls: 'hint' }, 'More than one? You can swipe between them when a chat starts.'), introBox, h('button', { cls: 'btn', onclick: () => addIntro('') }, 'Add another opening'),
     h('h2', {}, 'Colors in this chat'), swatches(theme, v => { theme = v; dirty = true; }, true),
@@ -520,11 +515,17 @@ async function viewChat(id, ok) {
   let draftT; box.addEventListener('input', () => { grow(); chat.draft = box.value; clearTimeout(draftT); draftT = setTimeout(() => { if (!gen) put('chats', chat).catch(() => {}); }, 700); });
   box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer:fine)').matches && !e.isComposing) { e.preventDefault(); send(); } });
   const nudge = h('div', { cls: 'nudge', hidden: true }, h('span', {}, 'This chat is getting too long to remember. Save the story so far?'), h('button', { cls: 'pill', 'aria-pressed': 'true', onclick: () => memorySheet() }, 'Open Memory'), h('button', { cls: 'link', onclick: () => { chat.memN = msgs.length; put('chats', chat).catch(() => {}); nudge.hidden = true; } }, 'Later'));
-  const sendB = h('span');
+  const sendB = h('span'), whoB = h('button', { cls: 'whob', type: 'button', onclick: () => personaSheet() });
+  const drawWho = () => { const p = meIn(c, chat); whoB.replaceChildren(p.id ? avatar(p, 's') : h('b', {}, '?')); whoB.title = p.id ? 'You play as ' + pname(p) : 'Choose who you play as'; whoB.setAttribute('aria-label', whoB.title + '. Change persona'); };
+  function personaSheet() {
+    if (gen) return toast('Wait for the reply to finish.');
+    const has = S.personas.length;
+    sheet('You play as', has ? faceWall(meIn(c, chat).id, async pid => { chat.personaId = pid; closeSheet(); drawWho(); const y = main.scrollTop; draw(); main.scrollTop = y; await put('chats', chat); drawNav().catch(() => {}); }) : h('p', { cls: 'hint' }, 'No personas yet.'), h('button', { cls: 'btn', onclick: () => go(has ? 'personas' : 'persona/new') }, has ? 'Edit my personas' : 'Create a persona'));
+  }
   const drawSend = () => sendB.replaceChildren(gen ? ic('stop', 'Stop', () => gen.ctl.abort(), 'send') : ic('send', 'Send', send, 'send'));
   $('#app').replaceChildren(
     h('header', { cls: 'chat' }, ic('back', 'Back', () => go(from === '' ? 'char/' + c.id : from)), avatar(c, 's'), h('button', { cls: 'mid', onclick: chatSheet }, h('h1', {}, c.name), sub), capt(ic('book', 'Memory', memorySheet), 'Memory'), capt(ic('gear', 'Chat settings', chatSheet), 'Settings')),
-    main, h('div', { cls: 'bar chat' }, nudge, h('div', { cls: 'in' }, box, sendB)));
+    main, h('div', { cls: 'bar chat' }, nudge, h('div', { cls: 'in' }, whoB, box, sendB))); drawWho();
   leave = async () => { const g = gen; if (g) { g.gone = true; g.ctl.abort(); await g.done; } else await put('chats', chat).catch(() => {}); };
   const near = () => main.scrollHeight - main.scrollTop - main.clientHeight < 120;
   const bottom = () => { main.scrollTop = main.scrollHeight; };
@@ -656,9 +657,8 @@ async function viewChat(id, ok) {
     if (gen) return toast('Wait for the reply to finish.');
     const title = inp(chat.title, { placeholder: 'Name this chat' }), sel = h('select', {}, h('option', { value: '' }, 'Same as Settings' + (S.model ? ' (' + S.model + ')' : '')), S.models.map(x => h('option', { value: x }, x)));
     sel.value = chat.model || ''; const g = { temp: '', ctx: '', maxTok: '', think: '', ...(chat.gen || {}) };
-    onSheetClose = async () => { chat.title = title.value.trim(); chat.model = sel.value; chat.personaId = who.value; chat.gen = g; await put('chats', chat); if (location.hash === '#chat/' + id) { draw(); drawNav().catch(() => {}); } };
-    const who = facePicker(chat.personaId || '', meIn(c), 'Usual for this character');
-    sheet('This chat', field('Name', null, title), who, window.tryout ? window.tryout.picker() : field('Model', null, sel), genSliders(g, S),
+    onSheetClose = async () => { chat.title = title.value.trim(); chat.model = sel.value; chat.gen = g; await put('chats', chat); if (location.hash === '#chat/' + id) { draw(); drawNav().catch(() => {}); } };
+    sheet('This chat', field('Name', null, title), window.tryout ? window.tryout.picker() : field('Model', null, sel), genSliders(g, S),
       h('button', { cls: 'btn', onclick: () => go('edit/' + c.id) }, 'Edit ' + c.name + ', colors and wallpaper'),
       h('button', { cls: 'btn', onclick: async () => { const n = uid(), t = Date.now(); await put('logs', { id: n, msgs: structuredClone(msgs) }); await put('chats', { ...chat, id: n, title: (title.value.trim() || 'Chat') + ' (copy)', created: t, updated: t, cost: 0 }); go('chat/' + n); toast('This is the copy'); } }, 'Copy this chat'),
       h('button', { cls: 'btn bad', onclick: async () => { if (!await sure('Delete this whole chat? This can’t be undone.')) return; onSheetClose = null; leave = null; await del('logs', id); await del('chats', id); go('char/' + c.id); } }, 'Delete chat'),
