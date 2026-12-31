@@ -158,3 +158,4 @@ details { border: 1px solid var(--line); border-radius: var(--round); margin: 0 
 @supports (-webkit-touch-callout: none) { @media (display-mode: standalone) {
   html { height: auto; min-height: min(100lvh, calc(100% + env(safe-area-inset-top))); overflow: visible; overscroll-behavior: none; } body { height: auto; overflow: visible; }
 } }
+.chips.wrap { flex-wrap: wrap; overflow: visible; margin: 0 0 12px; padding: 0; }

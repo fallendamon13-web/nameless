@@ -4,7 +4,7 @@
    The OpenRouter key and the GitHub token stay on the device and are never uploaded. */
 const Sync = (() => {
   const REPO = 'nameless-data', KEEP = ['rules', 'ctx', 'maxTok', 'daily', 'temp', 'think', 'theme', 'custom', 'personaId', 'model', 'models', 'sort'];
-  const OURS = /^((chars|chats|personas|walls)\/[^/]+|settings)\.json$/;
+  const OURS = /^((chars|chats|personas|walls|rules|spend)\/[^/]+|settings|prefs)\.json$/, PREFS = ['setId', 'autoMem'], V = 2; // V goes up when there are new kinds of files, so everything is looked at again
   let st = null, running = null, applying = null, last = 0, dirty = false, timer = 0, note = '', bad = false; const watchers = new Set();
   const say = (t, b) => { note = t; bad = !!b; for (const w of watchers) w.isConnected ? w.paint() : watchers.delete(w); };
   const raw = (s, v) => tx(s, 'readwrite', o => o.put(v)), rawDel = (s, id) => tx(s, 'readwrite', o => o.delete(id));
@@ -26,17 +26,18 @@ const Sync = (() => {
     const add = async (p, v) => { const text = JSON.stringify(v); out[p] = { text, sha: await shaOf(text) }; };
     for (const c of chars) await add(name('chars', c.id), c);
     for (const { draft, ...c } of chats) if (lg[c.id]) await add(name('chats', c.id), { chat: c, msgs: lg[c.id].msgs });
-    for (const x of kv) { if (x.id.startsWith('persona:')) await add(name('personas', x.id.slice(8)), x); else if (x.id.startsWith('wall:')) await add(name('walls', x.id.slice(5)), x); }
-    const s = kv.find(x => x.id === 'settings'); if (s) await add('settings.json', Object.fromEntries(KEEP.filter(k => s[k] !== undefined).map(k => [k, s[k]])));
+    for (const x of kv) { if (x.id.startsWith('persona:')) await add(name('personas', x.id.slice(8)), x); else if (x.id.startsWith('wall:')) await add(name('walls', x.id.slice(5)), x); else if (x.id.startsWith('rules:')) await add(name('rules', x.id.slice(6)), x); else if (x.id.startsWith('spend:')) await add(name('spend', x.id.slice(6)), x); }
+    const s = kv.find(x => x.id === 'settings'); if (s && s.setId) await add('prefs.json', Object.fromEntries(PREFS.filter(k => s[k] !== undefined).map(k => [k, s[k]]))); if (s) await add('settings.json', Object.fromEntries(KEEP.filter(k => s[k] !== undefined).map(k => [k, s[k]])));
     return out;
   }
   async function write(p, text) {
     const [kind, file] = p.split('/'), id = file && decodeURIComponent(file.slice(0, -5)), v = text == null ? null : JSON.parse(text);
     if (kind === 'chars') return v ? raw('chars', v) : rawDel('chars', id);
     if (kind === 'personas') return v ? raw('kv', v) : rawDel('kv', 'persona:' + id);
+    if (kind === 'rules' || kind === 'spend') return v ? raw('kv', v) : rawDel('kv', kind + ':' + id);
     if (kind === 'walls') return v ? raw('kv', v) : rawDel('kv', 'wall:' + id);
     if (kind === 'chats') { if (!v) { await rawDel('logs', id); return rawDel('chats', id); } const old = await get('chats', id); await raw('logs', { id, msgs: v.msgs }); return raw('chats', { ...v.chat, draft: old && old.draft || '' }); }
-    if (v) { const s = await get('kv', 'settings') || { ...DEFAULTS, personas: undefined }; delete s.personas; for (const k of KEEP) if (v[k] !== undefined) s[k] = v[k]; return raw('kv', s); }
+    if (v) { const s = await get('kv', 'settings') || { ...DEFAULTS, personas: undefined }; delete s.personas; for (const k of kind === 'prefs.json' ? PREFS : KEEP) if (v[k] !== undefined) s[k] = v[k]; return raw('kv', s); }
   }
   const covers = (a, b) => b.msgs.every(m => { const w = a.msgs.find(x => x.id === m.id); return w && m.swipes.every(s => w.swipes.some(y => y.text === s.text)); }) && ['memory', 'secret'].every(k => !b.chat[k] || b.chat[k] === a.chat[k]);
   // both devices changed the same thing. Returns what to keep, plus a copy of a chat that would otherwise lose something
@@ -48,6 +49,7 @@ const Sync = (() => {
       return { local, copy };
     }
     if (kind === 'settings.json') { b.models = [...new Set([...(b.models || []), ...(a.models || [])])]; if (!b.model) b.model = a.model; return { local: false, text: JSON.stringify(b) }; }
+    if (kind === 'prefs.json') return { local: false }; if (kind === 'spend') return { local: true };
     return { local: (a.mod || 0) > (b.mod || 0) };
   }
   const view = () => location.hash.slice(1).split('/');
@@ -59,7 +61,7 @@ const Sync = (() => {
     try { ref = (await api(`${at}/git/ref/heads/${st.branch}`)).object.sha; }
     catch (e) { if (e.status !== 409 && e.status !== 404) throw e; ref = (await api(`${at}/contents/README.md`, 'PUT', { message: 'Start', content: btoa('Saved by Nameless. Do not edit by hand.'), branch: st.branch })).commit.sha; }
     const wished = new Set((await all('kv')).filter(x => x.id.startsWith('gone:')).map(x => x.id.slice(5))), base = { ...(st.base || {}) }, L = await snap(); let R = base, tree;
-    if (ref !== st.head) {
+    if (ref !== st.head || st.v !== V) {
       tree = (await api(`${at}/git/commits/${ref}`)).tree.sha; const t = await api(`${at}/git/trees/${tree}?recursive=1`); if (t.truncated) throw fail('There is too much in the sync folder to read at once.');
       R = {}; for (const f of t.tree) if (f.type === 'blob' && OURS.test(f.path)) R[f.path] = f.sha;
     }
@@ -95,18 +97,18 @@ const Sync = (() => {
       try { await api(`${at}/git/refs/heads/${st.branch}`, 'PATCH', { sha: c.sha, force: false }); } catch (e) { if (e.status === 422 || e.status === 409) throw fail('', true); throw e; }
       ref = c.sha;
     }
-    st.base = next; st.head = ref; await keep(); for (const p of wished) await rawDel('kv', 'gone:' + p); return more;
+    st.base = next; st.head = ref; st.v = V; await keep(); for (const p of wished) await rawDel('kv', 'gone:' + p); return more;
   }
   // show what came in, without losing a half-typed message
   async function refresh(paths) {
     const has = k => paths.some(p => p.startsWith(k)), [v, id] = view(); await loadS(); if (v !== 'chat') applyLook();
     if (v === 'chat') {
       const chat = await get('chats', id);
-      if (paths.includes(name('chats', id)) || (chat && (paths.includes(name('chars', chat.charId)) || paths.includes(name('walls', chat.charId)))) || has('personas/') || has('settings')) {
+      if (paths.includes(name('chats', id)) || (chat && (paths.includes(name('chars', chat.charId)) || paths.includes(name('walls', chat.charId)))) || has('personas/') || has('settings') || has('rules/') || has('prefs')) {
         const box = $('.bar textarea'), typed = box ? box.value : ''; leave = null; await route(); const b = $('.bar textarea'); if (b && typed) { b.value = typed; b.dispatchEvent(new Event('input')); }
         if (paths.includes(name('chats', id))) toast('Caught up with your other device');
-      } else drawNav().catch(() => {});
-    } else if (v !== 'settings' && v !== 'edit' && v !== 'persona') await route(); else drawNav().catch(() => {});
+      } else { drawNav().catch(() => {}); if (tick) tick(); }
+    } else if (paths.every(p => p.startsWith('spend/'))) return; else if (v !== 'settings' && v !== 'edit' && v !== 'persona') await route(); else drawNav().catch(() => {});
   }
   function run() {
     if (!st) return Promise.resolve(); if (running) return running;
@@ -119,9 +121,9 @@ const Sync = (() => {
     return running;
   }
   // called on every save: wait until things are quiet, then send
-  function poke(store, id) { if (!st || id === 'spend' || id === 'sync') return; dirty = true; clearTimeout(timer); const go = () => { if (writing || running) timer = setTimeout(go, 3000); else run(); }; timer = setTimeout(go, 5000); }
+  function poke(store, id) { if (!st || id === 'dev' || id === 'sync') return; dirty = true; clearTimeout(timer); const go = () => { if (writing || running) timer = setTimeout(go, 3000); else run(); }; timer = setTimeout(go, 5000); }
   // remember a real delete
-  async function gone(store, id) { if (!st) return; const p = store === 'chars' || store === 'chats' ? name(store, id) : store === 'kv' && id.startsWith('persona:') ? name('personas', id.slice(8)) : store === 'kv' && id.startsWith('wall:') ? name('walls', id.slice(5)) : ''; if (p && (st.base || {})[p]) await raw('kv', { id: 'gone:' + p }); }
+  async function gone(store, id) { if (!st) return; const p = store === 'chars' || store === 'chats' ? name(store, id) : store === 'kv' && id.startsWith('persona:') ? name('personas', id.slice(8)) : store === 'kv' && id.startsWith('wall:') ? name('walls', id.slice(5)) : store === 'kv' && id.startsWith('rules:') ? name('rules', id.slice(6)) : ''; if (p && (st.base || {})[p]) await raw('kv', { id: 'gone:' + p }); }
   // before a reply: make sure this chat isn't behind the other device
   async function fresh() { if (applying) await applying; if (st && Date.now() - last > 20000) await Promise.race([run(), new Promise(r => setTimeout(r, 6000))]); if (applying) await applying; }
   async function start() {
