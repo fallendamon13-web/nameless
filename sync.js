@@ -150,7 +150,7 @@ const Sync = (() => {
       const b = h('button', { cls: 'btn main', onclick: async () => { const v = t.value.trim(); if (!v) return out.textContent = 'Paste the token first.'; b.disabled = true; out.textContent = 'Connecting. The first time can take a minute…'; try { await connect(v); toast('Connected'); draw(); } catch (e) { out.textContent = e.message; b.disabled = false; } } }, 'Connect');
       el.replaceChildren(h('p', { cls: 'hint' }, 'Play on one device, carry on with another. Your characters, chats, personas and settings go through a private folder on your own GitHub. Your OpenRouter key stays on this device.'),
         h('p', {}, h('b', {}, '1. '), 'Make the private folder. You do this once, not on every device.'), link('https://github.com/new?name=' + REPO + '&visibility=private', 'Open GitHub: new repo'), h('p', { cls: 'hint' }, 'Keep the name ' + REPO + ', check that Private is chosen, press Create repository.'),
-        h('p', {}, h('b', {}, '2. '), 'Make a token for this device.'), link('https://github.com/settings/personal-access-tokens/new?name=Nameless&description=Nameless+sync&expires_in=366&contents=write', 'Open GitHub: new token'), h('p', { cls: 'hint' }, 'Choose Only select repositories, pick ' + REPO + ', then Generate token and copy it.'),
+        h('p', {}, h('b', {}, '2. '), 'Make a token for this device.'), link('https://github.com/settings/personal-access-tokens/new?name=Nameless&description=Nameless+sync&expires_in=365&contents=write', 'Open GitHub: new token'), h('p', { cls: 'hint' }, 'Choose Only select repositories, pick ' + REPO + ', then Generate token and copy it.'),
         h('p', {}, h('b', {}, '3. '), 'Paste it here.'), t, b, out);
     };
     draw(); return el;
