@@ -18,7 +18,7 @@ const ICON = {
   left: 'M14 6l-6 6 6 6', right: 'M10 6l6 6-6 6', edit: 'M4 20l1-4L16 5l3 3L8 19z', bin: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', book: 'M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3zM9 9h6M9 13h6', more: 'M6 12h7M10 8l4 4-4 4M18 6v12', close: 'M6 6l12 12M18 6L6 18',
   people: 'M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.5a3.5 3.5 0 010 6M18 14.5c2.2.8 3.5 2.8 3.5 5.5', chats: 'M4 5h16v11H10l-4 4v-4H4z', plus: 'M12 5v14M5 12h14', mask: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 20.5c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5', find: 'M11 18a7 7 0 100-14 7 7 0 000 14zM16.2 16.2L21 21', sort: 'M4 6h12M4 12h8M4 18h5M18 9v10M15 16l3 3 3-3',
   hl: 'M4 20h7M7 16l-1-3 9-9 5 5-9 9-3-1z', pal: 'M12 3a9 9 0 100 18c1.5 0 2-1 2-2 0-1.5.5-2.5 2.5-2.5H18a3 3 0 003-3C21 7 17 3 12 3zM7.5 11v.01M10 7.5v.01M15 7.5v.01', pic: 'M4 5h16v14H4zM8.5 10.5v.01M4 17l5-4 3 2 4-4 4 4', link: 'M10 14a4 4 0 005.7 0l3-3A4 4 0 0013 5.3l-1 1M14 10a4 4 0 00-5.7 0l-3 3A4 4 0 0011 18.7l1-1',
-  al: 'M4 6h16M4 10h10M4 14h16M4 18h10', ac: 'M4 6h16M7 10h10M4 14h16M7 18h10', ar: 'M4 6h16M10 10h10M4 14h16M10 18h10', aj: 'M4 6h16M4 10h16M4 14h16M4 18h16', back2: 'M9 7l-5 5 5 5M4 12h9a6 6 0 016 6'
+  al: 'M4 6h16M4 10h10M4 14h16M4 18h10', ac: 'M4 6h16M7 10h10M4 14h16M7 18h10', ar: 'M4 6h16M10 10h10M4 14h16M10 18h10', aj: 'M4 6h16M4 10h16M4 14h16M4 18h16', back2: 'M9 7l-5 5 5 5M4 12h9a6 6 0 016 6', redo: 'M19 12a7 7 0 11-2.1-5M19 3.5V8h-4.5', pin: 'M9 4h6l-1 6 3 3.5H7L10 10zM12 13.5V20'
 };
 function ic(name, label, onclick, cls) {
   const b = h('button', { cls: 'ic ' + (cls || ''), 'aria-label': label, title: label, onclick });
@@ -125,7 +125,7 @@ async function addSpend(c) {
   mine.days[t] = (mine.days[t] || 0) + c; mine.days = Object.fromEntries(Object.entries(mine.days).sort().slice(-60)); purse = [...purse.filter(x => x.id !== id), mine]; await put('kv', mine);
 }
 const spentToday = () => { const t = payDay(); return purse.reduce((a, x) => a + (x.days[t] || 0), 0); };
-let tick = null; setInterval(() => { if (tick) tick(); }, 30000);
+let redo = null, tick = null; setInterval(() => { if (tick) tick(); }, 30000);
 /* rule sets: one is the default, a chat can use another */
 const saveSet = async r => { const v = { ...r, mod: Date.now() }; const i = S.sets.findIndex(x => x.id === r.id); if (i < 0) S.sets.push(v); else S.sets[i] = v; await put('kv', { ...v, id: 'rules:' + r.id }); if (v.id === S.setId) { S.rules = v.text; await saveS(); } tell(); };
 const setOf = chat => { const by = id => id && S.sets.find(x => x.id === id); return by(chat && chat.setId) || by(S.setId) || S.sets[0] || { id: '', name: 'Nameless', text: RULES }; };
@@ -468,6 +468,7 @@ function systemText(c, chat) {
   else add('Character: ' + (c.chatName || c.name), F(c.personality)); add('Scenario', F(c.scenario));
   if (c.side && c.side.length) add(c.kind === 'world' ? 'Characters in this world' : 'Side characters', c.side.map(s => [`## ${s.name || 'Unnamed'}`, (s.tags || []).length && 'Tags: ' + F(s.tags.join(', ')), F(s.desc)].filter(Boolean).join('\n')).join('\n\n'));
   add(`${user} (played by the human, never by you)`, [F(me.desc), F(c.userRole)].filter(Boolean).join('\n\n'));
+  const facts = (chat.facts || []).map(x => F(x.text)).filter(Boolean); add('Always remember', facts.length ? `These facts are fixed, never contradict them. A character only knows one if they were there or were told.\n${facts.map(x => '- ' + x).join('\n')}` : '');
   add('Memory: what has happened so far', F(chat.memory));
   add('Hidden facts', chat.secret && chat.secret.trim() ? `These are true, but the characters do NOT know them. They may only find out if it happens on the page.\n${F(chat.secret)}` : '');
   return parts.join('\n\n');
@@ -585,13 +586,14 @@ async function viewChat(id, ok) {
     if (showActs) {
       if (many || (last && !me)) {
         const prev = ic('left', 'Previous version', () => { if (m.i > 0) { m.i--; save(); draw(); } }); prev.disabled = m.i === 0;
-        const atEnd = m.i === m.swipes.length - 1, next = ic(atEnd && last && i > 0 ? 'plus' : 'right', !atEnd ? 'Next version' : 'Write a new version', () => { if (!atEnd) { m.i++; save(); draw(); } else if (last && i > 0) run('swipe'); }); next.disabled = atEnd && !(last && i > 0);
+        const atEnd = m.i === m.swipes.length - 1, next = ic('right', 'Next version', () => { if (!atEnd) { m.i++; save(); draw(); } }); next.disabled = atEnd;
         acts.append(prev, h('span', { cls: 'nr' }, `${m.i + 1}/${m.swipes.length}`), next);
       }
     }
     if (full) {
+      if (me || i > 0) acts.append(ic('redo', me ? 'Write a new reply to this' : 'Write a new version', () => again(m, i)));
       if (!last || me) { const b = ic('back2', 'Reply from here', () => fromHere(m, i)); b.classList.add('txt'); b.append(h('span', {}, 'Reply from here')); acts.append(b); }
-      acts.append(ic('edit', 'Edit message', () => editMsg(m)), ic('bin', 'Delete message', () => binMsg(m, i)));
+      acts.append(ic('pin', 'Remember something from this', () => remember(m, i)), ic('edit', 'Edit message', () => editMsg(m)), ic('bin', 'Delete message', () => binMsg(m, i)));
       if (!me && last && i > 0) acts.append(ic('more', 'Keep writing this message', () => run('more')));
       if (s.by) acts.append(h('span', { cls: 'cost' }, s.by));
       if (s.cost != null) acts.append(h('span', { cls: 'cost', title: s.cached == null ? '' : 'How much of the prompt came from the cache, at the cheaper price' }, money(s.cost) + (s.cached == null ? '' : ' · ' + Math.round(s.cached * 100) + '% cached')));
@@ -612,6 +614,33 @@ async function viewChat(id, ok) {
     };
     name.addEventListener('click', () => { if (live && gen) gen.hands = true; if (d.open) seen.delete(k); else seen.add(k); });
     fillIn(); if (live) { gen.think = { d, fillIn, k }; if (!s.text) d.open = true; } return d;
+  }
+  // write a reply again. On your message it redoes the answer to it
+  async function again(m, i) {
+    if (gen) return; const r = m.role === 'user' ? i + 1 : i; if (r >= msgs.length) return run('reply');
+    const mode = msgs[r].role === 'user' ? 'reply' : 'swipe', keep = mode === 'swipe' ? r + 1 : r, after = msgs.length - keep; if (!after) return run(mode);
+    sheet('Write this reply again',
+      h('p', { cls: 'hint' }, `The story went on for ${plural(after, 'message')} after this, and ${after === 1 ? 'it belongs' : 'those belong'} to the old version.`),
+      h('button', { cls: 'btn main', onclick: async () => { const n = uid(), t = Date.now(); await put('logs', { id: n, msgs: structuredClone(msgs.slice(0, keep)) }); await put('chats', { ...chat, id: n, title: (chat.title || 'Story') + ' (other path)', created: t, updated: t, cost: 0, memN: 0, draft: '', n: keep, last: snip(msgs[keep - 1], c, chat) }); redo = { id: n, mode }; go('chat/' + n); } }, 'In a new chat, keep this one'),
+      h('button', { cls: 'btn bad', onclick: async () => { await cutAt(keep); closeSheet(); run(mode); } }, `Here, and delete ${after === 1 ? 'the message' : 'the ' + after + ' messages'} after it`));
+  }
+  async function cutAt(k) { msgs.splice(k); chat.memN = 0; error = null; open = null; await save(); draw(); }
+  // pin a fact: tap the sentences that matter, change the words, done
+  function remember(m, i) {
+    const sel = String(getSelection()).trim(), whole = fill(textOf(m), c, chat).replace(/[*_`]/g, '');
+    const parts = (whole.match(/[^.!?…\n]+(?:[.!?…]+["”’»)]*|(?=\n)|$)/g) || [whole]).map(x => x.trim()).filter(x => /[\p{L}\p{N}]/u.test(x)), on = new Set();
+    const t = h('textarea', { rows: 3, 'aria-label': 'Fact to remember', placeholder: 'Tap a sentence above, or write it yourself' }); t.value = whole.includes(sel) ? sel : '';
+    const list = h('div', { cls: 'pick' }, parts.map((p, k) => h('button', { type: 'button', 'aria-pressed': 'false', onclick: e => { on.has(k) ? on.delete(k) : on.add(k); e.currentTarget.setAttribute('aria-pressed', String(on.has(k))); t.value = [...on].sort((a, b) => a - b).map(x => parts[x]).join(' '); } }, p)));
+    const short = h('button', { cls: 'btn', onclick: async () => {
+      if (!await ready()) return; short.disabled = true; short.textContent = 'Writing…';
+      try {
+        const before = i > 0 ? fill(textOf(msgs[i - 1]), c, chat).slice(-1200) : '';
+        const r = await ask([{ role: 'user', content: `Turn this part of a story into one short fact worth remembering. Third person, use names, at most 30 words. Only what is actually said or done, no guesses. Output only the fact.\n\nThe human plays ${meIn(c, chat).name || 'User'}.${before ? '\n\nJust before, for context only:\n' + before : ''}\n\nThe part:\n${t.value.trim() || whole}` }], model());
+        if (r.cost) { chat.cost = (chat.cost || 0) + r.cost; await addSpend(r.cost); await put('chats', chat); }
+        if (r.error || !r.text.trim()) throw new Error(r.error || 'The model sent back nothing.'); t.value = r.text.trim();
+      } catch (e) { toast(e.message); } finally { short.disabled = false; short.textContent = 'Shorten it for me'; }
+    } }, 'Shorten it for me');
+    sheet('Remember this', h('p', { cls: 'hint' }, 'Tap what matters. You can change the words below.'), list, t, h('div', { cls: 'pair' }, short, h('button', { cls: 'btn main', onclick: async () => { const v = t.value.trim(); if (!v) return toast('Pick something first.'); chat.facts = [...(chat.facts || []), { id: uid(), text: v }]; await put('chats', chat); getSelection().removeAllRanges(); closeSheet(); draw(); toast('Remembered. It’s in Memory.'); } }, 'Remember')));
   }
   // go back to a moment: her message stays as the last one, yours returns to the box so you can change it
   function fromHere(m, i) {
@@ -684,7 +713,7 @@ async function viewChat(id, ok) {
     gen = null; writing--; if (!g.gone) { const st = near(), y = main.scrollTop; draw(); if (st) bottom(); else main.scrollTop = y; }
     doneOk();
   }
-  const memAsk = old => `[Stop the roleplay. Write updated memory notes for this story so it can continue after the early messages are forgotten.${old.trim() ? ' Start from the existing memory notes. Keep every fact in them that is still true, and shorten the wording of old events if you need room.' : ''} Cover: events in order, how each relationship stands now, promises, lies, injuries, objects and places that matter, and where the scene is right now. For important facts, say who knows them. Only write what actually happened, no guesses about feelings nobody showed. Short plain lines, under 700 words. Output only the notes.]`;
+  const memAsk = old => `[Stop the roleplay. Write updated memory notes for this story so it can continue after the early messages are forgotten.${old.trim() ? ' Start from the existing memory notes. Keep every fact in them that is still true, and shorten the wording of old events if you need room.' : ''}${(chat.facts || []).length ? ' The facts under “Always remember” are kept separately, so don’t repeat them.' : ''} Cover: events in order, how each relationship stands now, promises, lies, injuries, objects and places that matter, and where the scene is right now. For important facts, say who knows them. Only write what actually happened, no guesses about feelings nobody showed. Short plain lines, under 700 words. Output only the notes.]`;
   // Right before old messages drop out, write what happened in them into Memory. That moment is the cheapest one:
   // the old prompt is still cached, and the next one starts fresh anyway.
   async function keepMemory(hist, g) {
@@ -710,8 +739,9 @@ async function viewChat(id, ok) {
   function memorySheet() {
     if (gen) return toast('Wait for the reply to finish.');
     const mem = area(chat.memory, true), sec = area(chat.secret), draftBox = h('div'); let used = false;
+    const facts = h('div'), rowOf = x => { const a = h('textarea', { rows: 2, 'aria-label': 'Fact' }); a.value = x.text; a.dataset.id = x.id; const r = h('div', { cls: 'fact' }, a, ic('close', 'Forget this', () => r.remove())); return r; }; facts.append(...(chat.facts || []).map(rowOf));
     let ctl = null;
-    onSheetClose = async () => { if (ctl) ctl.abort(); if (mem.value !== chat.memory) chat.memN = msgs.length; if (used && mem.value.trim() && msgs.length) { chat.memAt = msgs[msgs.length - 1].id; delete chat.memFail; } chat.memory = mem.value; chat.secret = sec.value; await put('chats', chat); if (location.hash === '#chat/' + id) draw(); };
+    onSheetClose = async () => { if (ctl) ctl.abort(); if (mem.value !== chat.memory) chat.memN = msgs.length; if (used && mem.value.trim() && msgs.length) { chat.memAt = msgs[msgs.length - 1].id; delete chat.memFail; } chat.memory = mem.value; chat.secret = sec.value; chat.facts = [...facts.querySelectorAll('textarea')].map(a => ({ id: a.dataset.id, text: a.value.trim() })).filter(x => x.text); await put('chats', chat); if (location.hash === '#chat/' + id) draw(); };
     const b = h('button', { cls: 'btn', onclick: async () => {
       if (msgs.length < 2) return toast('Not enough story yet.'); if (!await ready()) return; b.disabled = true; b.textContent = 'Reading the chat…'; ctl = new AbortController();
       const tmp = { ...chat, memory: mem.value, secret: sec.value };
@@ -725,7 +755,7 @@ async function viewChat(id, ok) {
       } catch (e) { if (e.name !== 'AbortError') toast(e.message); }
       finally { ctl = null; b.disabled = false; b.textContent = 'Write it from the chat'; }
     } }, 'Write it from the chat');
-    sheet('Memory', field('What has happened', 'Your notes on the story so far. Sent with every message, so they’re never forgotten.', mem, true), S.autoMem && !window.tryout && h('p', { cls: 'hint' }, 'Updates by itself when old messages drop out of the context.' + (chat.memWhen ? ' Last time: ' + new Date(chat.memWhen).toLocaleString('en', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : '') + ' You can still change anything in it.'), b, (chat.memOld || []).length > 0 && h('button', { cls: 'btn', onclick: () => { const o = chat.memOld.shift(); chat.memOld.push(mem.value); mem.value = o; mem.dispatchEvent(new Event('input')); toast('These are older notes. Tap again for the next ones.'); } }, 'Go back to earlier notes'), draftBox, field('What they don’t know', 'Your secrets. The model sees them, but is told nobody in the story knows.', sec, true), h('button', { cls: 'btn main', onclick: closeSheet }, 'Done'));
+    sheet('Memory', h('div', { cls: 'f' }, h('b', {}, 'Always remember'), h('small', {}, 'Facts you picked. Sent with every message, and the automatic update never touches them. The pin under a message adds one.'), facts, h('button', { cls: 'btn', onclick: () => { const r = rowOf({ id: uid(), text: '' }); facts.append(r); r.firstChild.focus(); } }, 'Add a fact')), field('What has happened', 'Your notes on the story so far. Sent with every message, so they’re never forgotten.', mem, true), S.autoMem && !window.tryout && h('p', { cls: 'hint' }, 'Updates by itself when old messages drop out of the context.' + (chat.memWhen ? ' Last time: ' + new Date(chat.memWhen).toLocaleString('en', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : '') + ' You can still change anything in it.'), b, (chat.memOld || []).length > 0 && h('button', { cls: 'btn', onclick: () => { const o = chat.memOld.shift(); chat.memOld.push(mem.value); mem.value = o; mem.dispatchEvent(new Event('input')); toast('These are older notes. Tap again for the next ones.'); } }, 'Go back to earlier notes'), draftBox, field('What they don’t know', 'Your secrets. The model sees them, but is told nobody in the story knows.', sec, true), h('button', { cls: 'btn main', onclick: closeSheet }, 'Done'));
   }
   function chatSheet() {
     if (gen) return toast('Wait for the reply to finish.');
@@ -739,6 +769,7 @@ async function viewChat(id, ok) {
       h('button', { cls: 'btn main', onclick: closeSheet }, 'Done'));
   }
   draw(); grow(); bottom(); requestAnimationFrame(bottom);
+  const go1 = redo; redo = null; if (go1 && go1.id === id) run(go1.mode);
 }
 
 /* ---------- settings ---------- */
@@ -753,7 +784,7 @@ async function viewSettings(_, ok) {
   const rules = area(setOf().text, true), rname = inp(setOf().name, { 'aria-label': 'Name of these rules' }), g = { temp: S.temp, ctx: S.ctx, maxTok: S.maxTok, think: S.think };
   const list = h('div'), dl = h('datalist', { id: 'ml' }), add = inp('', { list: 'ml', placeholder: '@preset/your-preset or a model ID', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Model or preset to add' });
   const drawList = () => list.replaceChildren(...S.models.map(m => h('div', { cls: 'row' }, h('button', { cls: 't', style: 'text-align:left;min-height:44px', 'aria-pressed': String(S.model === m), onclick: () => { S.model = m; saveS(); drawList(); } }, h('b', {}, m), h('span', { cls: 'd' }, S.model === m ? 'In use' : 'Tap to use')), ic('close', 'Remove ' + m, () => { S.models = S.models.filter(x => x !== m); if (S.model === m) S.model = S.models[0] || ''; saveS(); drawList(); }))));
-  const addModel = () => { let v = add.value.trim(); if (!v) return; if (!v.includes('/')) v = '@preset/' + v.replace(/^@/, ''); if (!S.models.includes(v)) S.models.push(v); S.model = v; add.value = ''; drawList(); toast('Model added'); return saveS(); };
+  const addModel = () => { let v = add.value.trim(); if (!v) return; if (!v.includes('/')) v = '@preset/' + v.replace(/^@/, ''); if (!S.models.includes(v)) S.models.push(v); const first = !S.model; if (first) S.model = v; add.value = ''; drawList(); toast(first ? 'Model added' : 'Added. Still using ' + S.model); return saveS(); };
   add.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addModel(); } });
   const now = () => ({ key: key.value.trim(), temp: g.temp, think: g.think, ctx: +g.ctx || 32000, maxTok: g.maxTok || '' }); let first = now();
   const store = async () => { const v = now(); let hit = false; for (const k in v) if (v[k] !== first[k]) { S[k] = v[k]; hit = true; } first = v; if (hit) await saveS(); await storeSet(); };

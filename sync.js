@@ -39,7 +39,7 @@ const Sync = (() => {
     if (kind === 'chats') { if (!v) { await rawDel('logs', id); return rawDel('chats', id); } const old = await get('chats', id); await raw('logs', { id, msgs: v.msgs }); return raw('chats', { ...v.chat, draft: old && old.draft || '' }); }
     if (v) { const s = await get('kv', 'settings') || { ...DEFAULTS, personas: undefined }; delete s.personas; for (const k of kind === 'prefs.json' ? PREFS : KEEP) if (v[k] !== undefined) s[k] = v[k]; return raw('kv', s); }
   }
-  const covers = (a, b) => b.msgs.every(m => { const w = a.msgs.find(x => x.id === m.id); return w && m.swipes.every(s => w.swipes.some(y => y.text === s.text)); }) && ['memory', 'secret'].every(k => !b.chat[k] || b.chat[k] === a.chat[k]);
+  const covers = (a, b) => b.msgs.every(m => { const w = a.msgs.find(x => x.id === m.id); return w && m.swipes.every(s => w.swipes.some(y => y.text === s.text)); }) && ['memory', 'secret'].every(k => !b.chat[k] || b.chat[k] === a.chat[k]) && (b.chat.facts || []).every(f => (a.chat.facts || []).some(x => x.text === f.text));
   // both devices changed the same thing. Returns what to keep, plus a copy of a chat that would otherwise lose something
   function settle(p, mine, theirs) {
     const a = JSON.parse(mine), b = JSON.parse(theirs), kind = p.split('/')[0];
