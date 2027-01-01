@@ -79,7 +79,7 @@ HOW TO WRITE
 - Let scenes take their time. No skipping ahead.
 - End where {{user}} can answer. No dramatic closing line about someone standing still, going quiet or not looking away, and no last sentence that sums up the mood.`;
 const OLD_RULES = [2166934067, 3498383078, 2983338576];
-const DEFAULTS = { id: 'settings', key: '', model: '', models: [], personas: null, sets: [], personaId: '', sort: 'used', rules: RULES, ctx: 32000, maxTok: '', daily: 0, setId: '', autoMem: true, lastBackup: 0, temp: '', think: '', theme: 'lake', custom: null };
+const DEFAULTS = { id: 'settings', key: '', model: '', models: [], personas: null, sets: [], personaId: '', sort: 'used', rules: RULES, ctx: 32000, maxTok: '', daily: 0, setId: '', autoMem: true, showThink: true, lastBackup: 0, temp: '', think: '', theme: 'lake', custom: null };
 let S = { ...DEFAULTS };
 // Personas live in records of their own, so saving settings can never touch them.
 const tell = () => { try { chan && chan.postMessage('changed'); } catch {} };
@@ -499,15 +499,15 @@ async function ask(messages, model, { signal, onText, onThink, gen, session } = 
   try { r = await fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', signal, headers: { Authorization: 'Bearer ' + S.key, 'Content-Type': 'application/json', 'X-Title': 'Nameless' }, body: JSON.stringify(body) }); }
   catch (e) { if (e.name === 'AbortError') throw e; throw new Error('Couldn’t reach OpenRouter. Check your internet and try again.'); }
   if (!r.ok) { let j = {}; try { j = await r.json(); } catch {} throw new Error(explain(r.status, j.error)); }
-  const res = { text: '', cost: null, ptok: 0, ctok: 0, finish: '', model: '' };
+  const res = { text: '', think: '', cost: null, ptok: 0, ctok: 0, finish: '', model: '' };
   const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
   const line = l => {
     if (!l.startsWith('data:')) return; const d = l.slice(5).trim(); if (!d || d === '[DONE]') return;
     let j; try { j = JSON.parse(d); } catch { return; }
     if (j.model) res.model = j.model;
-    if (j.usage) { res.ptok = j.usage.prompt_tokens || 0; res.ctok = j.usage.completion_tokens || 0; if (typeof j.usage.cost === 'number') res.cost = j.usage.cost; const d = j.usage.prompt_tokens_details; if (d && typeof d.cached_tokens === 'number' && res.ptok) res.cached = Math.min(1, d.cached_tokens / res.ptok); }
+    if (j.usage) { res.ptok = j.usage.prompt_tokens || 0; res.ctok = j.usage.completion_tokens || 0; if (typeof j.usage.cost === 'number') res.cost = j.usage.cost; const d = j.usage.prompt_tokens_details; const rt = j.usage.completion_tokens_details; if (rt && rt.reasoning_tokens) res.rtok = rt.reasoning_tokens; if (d && typeof d.cached_tokens === 'number' && res.ptok) res.cached = Math.min(1, d.cached_tokens / res.ptok); }
     const ch = j.choices && j.choices[0];
-    if (ch) { if (ch.finish_reason) res.finish = ch.finish_reason; const t = ch.delta || {}; if (t.content) { res.text += t.content; onText && onText(res.text); } else if ((t.reasoning || t.reasoning_details) && !res.text) onThink && onThink(); }
+    if (ch) { if (ch.finish_reason) res.finish = ch.finish_reason; const t = ch.delta || {}; if (t.reasoning || (t.reasoning_details || []).length) { res.think += t.reasoning || t.reasoning_details.map(x => x.text || x.summary || '').join(''); onThink && onThink(res.think); } if (t.content) { res.text += t.content; onText && onText(res.text); } }
     if (j.error) res.error = explain(j.error.code, j.error);
   };
   try { for (;;) { const { done, value } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }); const ls = buf.split('\n'); buf = ls.pop(); ls.forEach(l => line(l.trim())); } if (buf) line(buf.trim()); }
@@ -580,6 +580,7 @@ async function viewChat(id, ok) {
     const me = m.role === 'user', s = m.swipes[m.i], last = i === msgs.length - 1, live = gen && gen.m === m;
     const x = h('div', { cls: 'x' }); if (s.text) x.innerHTML = renderText(fill(s.text, c, chat)); else if (live) x.append(h('span', { cls: 'think' }, 'Writing…'));
     if (live) gen.x = x;
+    const th = !me && S.showThink ? thoughts(m, s, live) : null;
     const many = !me && m.swipes.length > 1, full = !gen && (open === m.id || (last && !me)), acts = h('div', { cls: 'acts' }), showActs = !gen && (full || many);
     if (showActs) {
       if (many || (last && !me)) {
@@ -596,8 +597,21 @@ async function viewChat(id, ok) {
       if (s.cost != null) acts.append(h('span', { cls: 'cost', title: s.cached == null ? '' : 'How much of the prompt came from the cache, at the cheaper price' }, money(s.cost) + (s.cached == null ? '' : ' · ' + Math.round(s.cached * 100) + '% cached')));
     }
     const mine = meIn(c, chat), pic = me ? (mine.image ? face(mine, 's') : null) : face(c, 's');
-    const bub = h('div', { cls: 'b', onclick: () => { if (gen || String(getSelection())) return; open = open === m.id ? null : m.id; const y = main.scrollTop; draw(); main.scrollTop = y; } }, x, s.cut && !live && h('div', { cls: 'cut' }, s.cut));
+    const bub = h('div', { cls: 'b', onclick: () => { if (gen || String(getSelection())) return; open = open === m.id ? null : m.id; const y = main.scrollTop; draw(); main.scrollTop = y; } }, th, x, s.cut && !live && h('div', { cls: 'cut' }, s.cut));
     return h('div', { cls: 'msg' + (me ? ' me' : '') }, !me && pic, h('div', { cls: 'w' }, bub, showActs && acts), me && pic);
+  }
+  // what the model thought before it wrote. Only for reading, it is never sent back
+  const seen = new Set();
+  function thoughts(m, s, live) {
+    if (!s.th && !s.thN && !live) return null; const k = m.id + ':' + m.i;
+    const body = h('div', { cls: 'tb' }), name = h('summary'), d = h('details', { cls: 'th', hidden: !s.th && !s.thN, onclick: e => e.stopPropagation() }, name, body); d.open = seen.has(k);
+    const fillIn = () => {
+      d.hidden = !s.th && !s.thN; const secs = s.thT ? ' for ' + (s.thT < 60 ? s.thT + ' s' : Math.floor(s.thT / 60) + ' min ' + s.thT % 60 + ' s') : '';
+      name.textContent = live && !s.text ? 'Thinking…' : 'Thought' + secs; const end = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+      if (s.th) body.innerHTML = renderText(s.th); else body.textContent = 'This model keeps its thoughts to itself. It used ' + kilo(s.thN) + ' tokens on them.'; if (live && end) body.scrollTop = body.scrollHeight;
+    };
+    name.addEventListener('click', () => { if (live && gen) gen.hands = true; if (d.open) seen.delete(k); else seen.add(k); });
+    fillIn(); if (live) { gen.think = { d, fillIn, k }; if (!s.text) d.open = true; } return d;
   }
   // go back to a moment: her message stays as the last one, yours returns to the box so you can change it
   function fromHere(m, i) {
@@ -643,16 +657,18 @@ async function viewChat(id, ok) {
     draw(); bottom(); await keepMemory(hist, g);
     const b = build(c, chat, hist, extra); chat.cut = b.start > 0 && hist[b.start] ? hist[b.start].id : ''; draw(); bottom();
     const glue = t => base ? base + (/\s$/.test(base) || /^[\s.,!?;:'’”"]/.test(t) ? '' : ' ') + t.replace(/^\s+/, x => x.includes('\n') ? x : '') : t;
-    let lastSave = Date.now(), raf = 0;
+    let lastSave = Date.now(), raf = 0, rafT = 0; const began = Date.now(); if (mode === 'more') { delete s.th; delete s.thT; delete s.thN; }
     const paint = () => { raf = 0; if (g.gone || !g.x) return; const st = near(); g.x.innerHTML = renderText(fill(s.text, c, chat)); if (st) bottom(); };
     let res;
     try {
-      res = await ask(b.out, model(), { session: id, gen: cfg(chat), signal: g.ctl.signal, onThink: () => { if (g.x && !s.text && !g.gone) g.x.innerHTML = '<span class="think">Thinking…</span>'; }, onText: t => { s.text = glue(t); if (!raf) raf = requestAnimationFrame(paint); if (Date.now() - lastSave > 2500) { lastSave = Date.now(); put('logs', log).catch(() => {}); } } });
+      res = await ask(b.out, model(), { session: id, gen: cfg(chat), signal: g.ctl.signal, onThink: t => { if (!t) { if (g.x && !s.text && !g.gone) g.x.innerHTML = '<span class="think">Thinking…</span>'; return; } s.th = t; s.thT = Math.max(1, Math.round((Date.now() - began) / 1000)); if (g.gone || !g.think || rafT) return; rafT = requestAnimationFrame(() => { rafT = 0; const st = near(); g.think.fillIn(); if (!s.text && g.x) g.x.replaceChildren(); if (st) bottom(); }); }, onText: t => { const first = !s.text; s.text = glue(t); if (first && g.think && !g.gone) { if (!g.hands) g.think.d.open = false; g.think.fillIn(); } if (!raf) raf = requestAnimationFrame(paint); if (Date.now() - lastSave > 2500) { lastSave = Date.now(); put('logs', log).catch(() => {}); } } });
     } catch (e) { res = { text: '', error: e.name === 'AbortError' ? null : e.message, stopped: e.name === 'AbortError' }; }
     cancelAnimationFrame(raf);
     if (res.text) {
       s.text = glue(res.text).trimEnd(); delete s.cut;
       if (res.by) s.by = res.by;
+      if (!res.think.trim()) { delete s.th; delete s.thT; if (res.rtok) s.thN = res.rtok; }
+      for (const o of msgs.slice(0, -30)) for (const w of o.swipes) if (w.th || w.thN) { delete w.th; delete w.thT; delete w.thN; } // old thoughts only take up space
       if (res.cached != null) s.cached = res.cached;
       if (res.cost != null) s.cost = (s.cost || 0) + res.cost;
       if (res.error) s.cut = res.error + ' You can keep writing it with the arrow below.';
@@ -727,10 +743,10 @@ async function viewChat(id, ok) {
 
 /* ---------- settings ---------- */
 let modelIds = null;
-function memSwitch() {
-  const seg = h('div', { cls: 'seg', role: 'group', 'aria-label': 'Memory updates itself' });
-  const draw = () => seg.replaceChildren(...[[true, 'On'], [false, 'Off']].map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(!!S.autoMem === v), onclick: () => { S.autoMem = v; saveS(); draw(); } }, t))); draw();
-  return h('div', { cls: 'f' }, h('b', {}, 'Memory updates itself'), h('small', {}, 'When a chat outgrows its context, the model first writes what happened into Memory. Costs one extra request each time.'), seg);
+function onOff(k, title, hint) {
+  const seg = h('div', { cls: 'seg', role: 'group', 'aria-label': title });
+  const draw = () => seg.replaceChildren(...[[true, 'On'], [false, 'Off']].map(([v, t]) => h('button', { type: 'button', 'aria-pressed': String(!!S[k] === v), onclick: () => { S[k] = v; saveS(); draw(); } }, t))); draw();
+  return h('div', { cls: 'f' }, h('b', {}, title), h('small', {}, hint), seg);
 }
 async function viewSettings(_, ok) {
   const key = inp(S.key, { type: 'password', placeholder: 'sk-or-…', autocapitalize: 'off', spellcheck: 'false' }), status = h('p', { cls: 'hint', role: 'status' });
@@ -763,7 +779,7 @@ async function viewSettings(_, ok) {
     h('h2', {}, 'Models'), list, h('div', { style: 'margin-top:12px' }, add, dl), h('button', { cls: 'btn', onclick: addModel }, 'Add model')],
     h('h2', {}, 'Writing rules'), h('p', { cls: 'hint' }, 'Tap the set you want to use. It counts for every chat, unless a chat has its own pick in its settings.'), sets, field('Name', null, rname), field('Rules', '{{char}} and {{user}} are swapped for the names in each chat. Change anything you like.', rules, true),
     orig, h('div', { cls: 'pair' }, h('button', { cls: 'btn', onclick: () => newSet('') }, 'New empty set'), h('button', { cls: 'btn', onclick: () => newSet(rules.value) }, 'Copy this set')), delSet,
-    h('h2', {}, 'Defaults for every chat'), h('p', { cls: 'hint' }, 'You can change these for one chat too. Moving a slider overrides that part of your preset.'), genSliders(g), memSwitch(),
+    h('h2', {}, 'Defaults for every chat'), h('p', { cls: 'hint' }, 'You can change these for one chat too. Moving a slider overrides that part of your preset.'), genSliders(g), onOff('showThink', 'Show what it thinks', 'You can read the thoughts above each reply, if the model shares them. This only shows them. How much it thinks is the setting above.'), onOff('autoMem', 'Memory updates itself', 'When a chat outgrows its context, the model first writes what happened into Memory. Costs one extra request each time.'),
     typeof Sync !== 'undefined' && [h('h2', {}, 'Sync between devices'), Sync.panel()],
     h('h2', {}, 'Backup'), h('p', { cls: 'hint' }, S.lastBackup ? 'Last backup ' + new Date(S.lastBackup).toLocaleDateString() : 'No backup yet.'), h('button', { cls: 'btn', onclick: async () => { await store(); backup(); } }, 'Back up everything'), h('button', { cls: 'btn', onclick: () => file.click() }, 'Restore a backup'), file);
   drawList(); drawCustom(); drawSets();
