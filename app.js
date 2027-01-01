@@ -522,6 +522,8 @@ async function ask(messages, model, { signal, onText, onThink, gen, session } = 
   if (!res.finish && !res.error) res.error = 'The connection dropped halfway.';
   return res;
 }
+// google/gemini-3.8-flash-20261001 -> Gemini 3.8 Flash
+const nice = id => (id || '').split('/').pop().replace(/:.*$/, '').replace(/-(\d{8}|\d{4}-\d\d-\d\d)$/, '').split('-').filter(Boolean).map(w => ({ deepseek: 'DeepSeek', glm: 'GLM', gpt: 'GPT' })[w] || w[0].toUpperCase() + w.slice(1)).join(' ');
 function explain(code, e) {
   const raw = [e && e.message, e && e.metadata && e.metadata.raw && String(e.metadata.raw).slice(0, 200)].filter(Boolean).join(' · ');
   if (/max price/i.test(raw)) return 'This model now costs more than the price limit in your preset, so OpenRouter didn’t send it. Nothing was charged. Pick another model for this chat, or raise the limit in the preset on OpenRouter.';
@@ -571,7 +573,7 @@ async function viewChat(id, ok) {
   const near = () => main.scrollHeight - main.scrollTop - main.clientHeight < 120;
   const bottom = () => { main.scrollTop = main.scrollHeight; };
 
-  function drawSub(b) { const used = b ? b.est * (chat.ratio || 1) : 0; sub.textContent = `${kilo(Math.min(used, cfg(chat).ctx))}/${kilo(cfg(chat).ctx)} · ${money(chat.cost || 0)} · ${money(spentToday())} today`; }
+  function drawSub(b) { const used = b ? b.est * (chat.ratio || 1) : 0; sub.textContent = `${kilo(Math.min(used, cfg(chat).ctx))}/${kilo(cfg(chat).ctx)} · ${money(chat.cost || 0)} · ${money(spentToday())} today`; if (!window.tryout && model()) sub.append(h('span', { cls: 'using', title: 'The model for the next reply' }, ' · ' + model().replace('@preset/', ''))); }
   tick = () => { if (!sub.isConnected) tick = null; else if (!gen) drawSub(build(c, chat, msgs)); };
   function draw() {
     const b = build(c, chat, msgs), from = Math.max(0, msgs.length - shown); drawSub(b);
@@ -603,8 +605,8 @@ async function viewChat(id, ok) {
       if (!last || me) { const b = ic('back2', 'Reply from here', () => fromHere(m, i)); b.classList.add('txt'); b.append(h('span', {}, 'Reply from here')); acts.append(b); }
       acts.append(ic('pin', 'Remember something from this', () => remember(m, i)), ic('edit', 'Edit message', () => editMsg(m)), ic('bin', 'Delete message', () => binMsg(m, i)));
       if (!me && last && i > 0) acts.append(ic('more', 'Keep writing this message', () => run('more')));
-      if (s.by) acts.append(h('span', { cls: 'cost' }, s.by));
-      if (s.cost != null) acts.append(h('span', { cls: 'cost', title: s.cached == null ? '' : 'How much of the prompt came from the cache, at the cheaper price' }, money(s.cost) + (s.cached == null ? '' : ' · ' + Math.round(s.cached * 100) + '% cached')));
+      if (s.by && s.cost == null) acts.append(h('span', { cls: 'cost' }, s.by));
+      if (s.cost != null) acts.append(h('span', { cls: 'cost', title: s.cached == null ? '' : 'How much of the prompt came from the cache, at the cheaper price' }, (s.by ? s.by + ' · ' : '') + money(s.cost) + (s.cached == null ? '' : ' · ' + Math.round(s.cached * 100) + '% cached')));
     }
     const mine = meIn(c, chat), pic = me ? (mine.image ? face(mine, 's') : null) : face(c, 's');
     const bub = h('div', { cls: 'b', onclick: () => { if (gen || String(getSelection())) return; open = open === m.id ? null : m.id; const y = main.scrollTop; draw(); main.scrollTop = y; } }, th, x, s.cut && !live && h('div', { cls: 'cut' }, s.cut));
@@ -703,7 +705,7 @@ async function viewChat(id, ok) {
     cancelAnimationFrame(raf);
     if (res.text) {
       s.text = glue(res.text).trimEnd(); delete s.cut;
-      if (res.by) s.by = res.by;
+      if (res.by || res.model) s.by = res.by || nice(res.model);
       if (!res.think.trim()) { delete s.th; delete s.thT; if (res.rtok) s.thN = res.rtok; }
       for (const o of msgs.slice(0, -30)) for (const w of o.swipes) if (w.th || w.thN) { delete w.th; delete w.thT; delete w.thN; } // old thoughts only take up space
       if (res.cached != null) s.cached = res.cached;
