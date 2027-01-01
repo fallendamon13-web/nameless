@@ -518,6 +518,8 @@ async function ask(messages, model, { signal, onText, onThink, gen, session } = 
 }
 function explain(code, e) {
   const raw = [e && e.message, e && e.metadata && e.metadata.raw && String(e.metadata.raw).slice(0, 200)].filter(Boolean).join(' · ');
+  if (/max price/i.test(raw)) return 'This model now costs more than the price limit in your preset, so OpenRouter didn’t send it. Nothing was charged. Pick another model for this chat, or raise the limit in the preset on OpenRouter.';
+  if (code === 404 && /no (allowed )?(endpoints|providers)/i.test(raw)) return 'No provider fits this preset right now. Pick another model for this chat, or check the preset on OpenRouter. [' + raw + ']';
   const m = { 400: 'The model didn’t accept one of the settings. If Thinking is Off in this chat, this model probably always thinks, so pick Low instead.', 401: 'OpenRouter doesn’t accept this key. Check it in Settings.', 402: 'Not enough OpenRouter credit, or this key hit its limit.', 403: 'OpenRouter or the model refused this request.', 404: 'That model or preset wasn’t found. Check the name in Settings.', 408: 'The model took too long.', 429: 'Too many requests right now. Wait a bit and retry.', 502: 'The model’s provider is down. Retry or switch models.', 503: 'No provider is free for this model right now. Retry or switch models.' }[code] || 'OpenRouter returned an error' + (code ? ' (' + code + ')' : '') + '.';
   return m + (raw ? ' [' + raw + ']' : '');
 }
@@ -570,7 +572,7 @@ async function viewChat(id, ok) {
     col.replaceChildren(
       ...(from ? [h('button', { cls: 'btn', onclick: () => { const y = main.scrollHeight - main.scrollTop; shown += 60; draw(); main.scrollTop = main.scrollHeight - y; } }, 'Show earlier messages')] : []),
       ...msgs.slice(from).flatMap((m, k) => { const i = from + k; return [i === b.start && b.start > 0 && h('div', { cls: 'edge' }, msgs.findIndex(x => x.id === chat.memAt) >= i - 1 ? 'The model no longer sees anything above this line. What happened there is in Memory.' : 'The model no longer sees anything above this line. Keep what matters in Memory.'), bubble(m, i)]; }).filter(Boolean),
-      ...(error ? [h('div', { cls: 'err', role: 'alert' }, error, h('div', { cls: 'pair' }, h('button', { cls: 'btn', onclick: () => run(error_mode) }, 'Try again'), h('button', { cls: 'btn', onclick: () => go('settings') }, 'Settings')))] : []));
+      ...(error ? [h('div', { cls: 'err', role: 'alert' }, error, h('div', { cls: 'pair' }, h('button', { cls: 'btn', onclick: () => run(error_mode) }, 'Try again'), h('button', { cls: 'btn', onclick: () => /key|credit/i.test(error) || !S.models.length ? go('settings') : chatSheet() }, /key|credit/i.test(error) || !S.models.length ? 'Settings' : 'Pick another model')))] : []));
     // nudge once the chat is about to outgrow the context and the notes are old
     const full = b.est * (chat.ratio || 1) / cfg(chat).ctx;
     nudge.hidden = (S.autoMem && !chat.memFail) || !(b.start > 0 || full > .8) || msgs.length - (chat.memN || 0) < 20 || !!gen;

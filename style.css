@@ -81,7 +81,7 @@ header.chat { border: 0; }
 .cut { color: var(--warn); font-size: 13.5px; margin-top: 6px; }
 .edge { text-align: center; color: var(--soft); font-size: 12.5px; margin: 4px 0 22px; border-top: 1px dashed var(--line); padding-top: 8px; }
 .think { color: var(--soft); font-style: italic; }
-.err { border: 1px solid var(--bad); border-radius: var(--round); padding: 12px; margin: 0 0 18px; font-size: 15px; }
+.err { background: var(--bg); border: 1px solid var(--bad); border-radius: var(--round); padding: 12px; margin: 0 0 18px; font-size: 15px; }
 .bar { flex: none; padding: 8px 10px calc(env(safe-area-inset-bottom) + 8px); }
 body.kb .bar { padding-bottom: 8px; }
 .bar .in { max-width: 720px; margin: 0 auto; display: flex; align-items: flex-end; gap: 6px; }
