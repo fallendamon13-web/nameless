@@ -494,10 +494,16 @@ async function ask(messages, model, { signal, onText, onThink, gen, session } = 
   const body = { model, messages, stream: true }; if (session) body.session_id = 'nameless-' + session; // keeps one chat on one provider, where its cache is
   if (gen && gen.maxTok) body.max_tokens = gen.maxTok;
   if (gen && gen.temp !== '') body.temperature = gen.temp;
-  if (gen && gen.think) body.reasoning = { effort: gen.think };
+  if (gen && gen.think) body.reasoning = { effort: gen.think === 'none' && (S.mustThink || []).includes(model) ? 'low' : gen.think };
   // everything else is left to the model or preset
-  let r;
-  try { r = await fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', signal, headers: { Authorization: 'Bearer ' + S.key, 'Content-Type': 'application/json', 'X-Title': 'Nameless' }, body: JSON.stringify(body) }); }
+  let r; const post = () => fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', signal, headers: { Authorization: 'Bearer ' + S.key, 'Content-Type': 'application/json', 'X-Title': 'Nameless' }, body: JSON.stringify(body) });
+  try {
+    r = await post();
+    // some models always think. Remember that and use the lowest level instead of failing
+    if (r.status === 400 && body.reasoning && body.reasoning.effort === 'none' && /reasoning is mandatory|cannot be disabled/i.test(await r.clone().text())) {
+      S.mustThink = [...new Set([...(S.mustThink || []), model])]; saveS().catch(() => {}); toast('This model can’t turn thinking off, so it uses Low.'); body.reasoning = { effort: 'low' }; r = await post();
+    }
+  }
   catch (e) { if (e.name === 'AbortError') throw e; throw new Error('Couldn’t reach OpenRouter. Check your internet and try again.'); }
   if (!r.ok) { let j = {}; try { j = await r.json(); } catch {} throw new Error(explain(r.status, j.error)); }
   const res = { text: '', think: '', cost: null, ptok: 0, ctok: 0, finish: '', model: '' };
