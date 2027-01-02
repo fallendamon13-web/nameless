@@ -4,7 +4,7 @@
    The OpenRouter key and the GitHub token stay on the device and are never uploaded. */
 const Sync = (() => {
   const REPO = 'nameless-data', KEEP = ['rules', 'ctx', 'maxTok', 'daily', 'temp', 'think', 'theme', 'custom', 'personaId', 'model', 'models', 'sort'];
-  const OURS = /^((chars|chats|personas|walls|rules|spend)\/[^/]+|settings|prefs)\.json$/, PREFS = ['setId', 'autoMem'], V = 2; // V goes up when there are new kinds of files, so everything is looked at again
+  const OURS = /^((chars|chats|personas|walls|rules|spend)\/[^/]+|settings|prefs)\.json$/, PREFS = ['setId', 'autoMem', 'reflect', 'mindModel'], V = 2; // V goes up when there are new kinds of files, so everything is looked at again
   let st = null, running = null, applying = null, last = 0, dirty = false, timer = 0, note = '', bad = false; const watchers = new Set();
   const say = (t, b) => { note = t; bad = !!b; for (const w of watchers) w.isConnected ? w.paint() : watchers.delete(w); };
   const raw = (s, v) => tx(s, 'readwrite', o => o.put(v)), rawDel = (s, id) => tx(s, 'readwrite', o => o.delete(id));

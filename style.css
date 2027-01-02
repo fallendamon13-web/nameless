@@ -164,3 +164,4 @@ details { border: 1px solid var(--line); border-radius: var(--round); margin: 0 
 .pick { max-height: 38vh; overflow-y: auto; margin-bottom: 12px; display: grid; gap: 4px; } .pick button { text-align: left; padding: 9px 12px; border-radius: 12px; line-height: 1.45; color: var(--action); } .pick button[aria-pressed=true] { background: var(--mine); color: var(--on-mine); }
 .fact { display: flex; gap: 6px; align-items: flex-start; margin-bottom: 8px; } .fact textarea { flex: 1; min-height: 0; }
 @media (max-width: 759px) { .using { display: none; } }
+.bel { flex: 1; min-width: 0; } .bel textarea { width: 100%; } .bel small { display: block; color: var(--soft); font-size: 13px; line-height: 1.4; padding: 3px 4px 0; overflow-wrap: anywhere; }
