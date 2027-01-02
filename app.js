@@ -302,7 +302,7 @@ async function route() {
 addEventListener('hashchange', route);
 
 let filter = '', query = '';
-const tokensOf = c => estTok([c.personality, c.scenario, c.userRole, ...(c.side || []).map(s => s.name + s.desc + (s.tags || []).join())].join(' '));
+const tokensOf = c => estTok([c.personality, c.scenario, c.userRole, c.secret, ...(c.side || []).map(s => s.name + s.desc + (s.tags || []).join())].join(' '));
 const lastChat = (chats, id) => chats.filter(x => x.charId === id).sort((a, b) => b.updated - a.updated)[0];
 async function viewHome(_, ok) {
   const [chars, chats] = await Promise.all([all('chars'), all('chats')]); if (!ok()) return;
@@ -415,7 +415,7 @@ async function viewEdit(id, ok) {
   let image = c.image, thumb = c.thumb, dirty = false, kind = c.kind || 'char', theme = c.theme || '', wall = oldWall ? { img: oldWall.img, dim: oldWall.dim } : null;
   const pic = h('div'); const drawPic = () => pic.replaceChildren(avatar({ image, name: name.value || '?' }, 'l'));
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { if (!file.files[0]) return; try { image = await shrink(file.files[0], 1000); thumb = await shrink(file.files[0], 160); dirty = true; drawPic(); } catch { toast('That picture didn’t open. Try a JPG or PNG.'); } } });
-  const name = inp(c.name), chatName = inp(c.chatName), tagline = inp(c.tagline), pers = area(c.personality, true), scen = area(c.scenario), role = area(c.userRole);
+  const name = inp(c.name), chatName = inp(c.chatName), tagline = inp(c.tagline), pers = area(c.personality, true), scen = area(c.scenario), role = area(c.userRole), secret = area(c.secret);
   const introBox = h('div'), sideBox = h('div'), tags = inp((c.tags || []).join(', '), { placeholder: 'dark fantasy, WLW, slow burn', autocapitalize: 'off' });
   const L = { pers: h('span'), persH: h('small'), scen: h('span'), side: h('h2'), sideH: h('p', { cls: 'hint' }) };
   const seg = h('div', { cls: 'seg', role: 'group', 'aria-label': 'What are you making?' });
@@ -432,7 +432,7 @@ async function viewEdit(id, ok) {
   const bio = bioEditor(c.bio, () => dirty = true);
   const save = async () => {
     if (!name.value.trim()) { toast('It needs a name first.'); name.focus(); return; }
-    Object.assign(c, { name: name.value.trim(), chatName: chatName.value.trim(), tagline: tagline.value.trim(), personality: pers.value, scenario: scen.value, userRole: role.value, image, thumb, bio: bio.value(), kind, theme, mod: Date.now(), tags: tagList(tags.value),
+    Object.assign(c, { name: name.value.trim(), chatName: chatName.value.trim(), tagline: tagline.value.trim(), personality: pers.value, scenario: scen.value, userRole: role.value, secret: secret.value, image, thumb, bio: bio.value(), kind, theme, mod: Date.now(), tags: tagList(tags.value),
       intros: [...introBox.querySelectorAll('textarea')].map(t => t.value).filter(t => t.trim()),
       side: [...sideBox.children].map(k => ({ name: k.querySelector('input').value.trim(), tags: tagList(k.querySelector('[data-tags]').value), desc: k.querySelector('textarea').value })).filter(x => x.name || x.desc.trim() || x.tags.length) });
     if (wall) await put('kv', { id: 'wall:' + c.id, ...wall }); else await del('kv', 'wall:' + c.id);
@@ -446,6 +446,7 @@ async function viewEdit(id, ok) {
     field('Name', 'The title on your list.', name), field('Name in the story', 'What {{char}} turns into. Leave empty if it’s the same.', chatName), field('Short line', 'Only you see this, on the list.', tagline), field('Tags', 'For sorting your list. Separate with commas.', tags), bio.el,
     fieldX(L.pers, L.persH, pers), fieldX(L.scen, null, scen),
     field('Your role in this story', 'Who {{user}} is here, on top of the persona. Can stay empty.', role, true),
+    field('What they don’t know', 'Secrets that are true in every chat. The model sees them, but is told nobody in the story knows.', secret, true),
     L.side, L.sideH, sideBox, h('button', { cls: 'btn', onclick: () => { addSide({}); dirty = true; } }, 'Add someone'),
     h('h2', {}, 'Opening messages'), h('p', { cls: 'hint' }, 'More than one? You can swipe between them when a chat starts.'), introBox, h('button', { cls: 'btn', onclick: () => addIntro('') }, 'Add another opening'),
     h('h2', {}, 'Colors in this chat'), swatches(theme, v => { theme = v; dirty = true; }, true),
@@ -461,6 +462,8 @@ async function viewEdit(id, ok) {
 }
 
 /* ---------- what the model gets ---------- */
+// secrets from the card go into every chat, secrets from the chat only into that one
+const secretsOf = (c, chat) => [c.secret, chat.secret].map(x => (x || '').trim()).filter(Boolean).join('\n\n');
 function systemText(c, chat) {
   const me = meIn(c, chat), F = t => fill(t, c, chat).trim(), user = me.name || 'User', parts = [];
   const add = (title, body) => { if (body && body.trim()) parts.push((title ? '# ' + title + '\n' : '') + body.trim()); };
@@ -470,7 +473,7 @@ function systemText(c, chat) {
   add(`${user} (played by the human, never by you)`, [F(me.desc), F(c.userRole)].filter(Boolean).join('\n\n'));
   const facts = (chat.facts || []).map(x => F(x.text)).filter(Boolean); add('Always remember', facts.length ? `These facts are fixed, never contradict them. A character only knows one if they were there or were told.\n${facts.map(x => '- ' + x).join('\n')}` : '');
   add('Memory: what has happened so far', F(chat.memory));
-  add('Hidden facts', chat.secret && chat.secret.trim() ? `These are true, but the characters do NOT know them. They may only find out if it happens on the page.\n${F(chat.secret)}` : '');
+  add('Hidden facts', secretsOf(c, chat) ? `These are true, but the characters do NOT know them. They may only find out if it happens on the page.\n${F(secretsOf(c, chat))}` : '');
   return parts.join('\n\n');
 }
 function build(c, chat, msgs, extra) {
@@ -486,7 +489,7 @@ function build(c, chat, msgs, extra) {
   }
   const out = [{ role: 'system', content: sys }, ...msgs.slice(start).map(m => ({ role: m.role, content: fill(textOf(m), c, chat) }))];
   if (extra) out.push({ role: 'user', content: extra });
-  else if (chat.secret && chat.secret.trim() && out[out.length - 1].role === 'user') out[out.length - 1].content += '\n\n[Note to writer: nobody in the scene knows the hidden facts. Do not hint that they do.]';
+  else if (secretsOf(c, chat) && out[out.length - 1].role === 'user') out[out.length - 1].content += '\n\n[Note to writer: nobody in the scene knows the hidden facts. Do not hint that they do.]';
   return { out, start, est: out.reduce((a, m) => a + estTok(m.content) + 4, 0) };
 }
 async function ask(messages, model, { signal, onText, onThink, gen, session } = {}) {
@@ -765,7 +768,11 @@ async function viewChat(id, ok) {
       } catch (e) { if (e.name !== 'AbortError') toast(e.message); }
       finally { ctl = null; b.disabled = false; b.textContent = 'Write it from the chat'; }
     } }, 'Write it from the chat');
-    sheet('Memory', h('div', { cls: 'f' }, h('b', {}, 'Always remember'), h('small', {}, 'Facts you picked. Sent with every message, and the automatic update never touches them. The pin under a message adds one.'), facts, h('button', { cls: 'btn', onclick: () => { const r = rowOf({ id: uid(), text: '' }); facts.append(r); r.firstChild.focus(); } }, 'Add a fact')), field('What has happened', 'Your notes on the story so far. Sent with every message, so they’re never forgotten.', mem, true), S.autoMem && !window.tryout && h('p', { cls: 'hint' }, 'Updates by itself when old messages drop out of the context.' + (chat.memWhen ? ' Last time: ' + new Date(chat.memWhen).toLocaleString('en', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : '') + ' You can still change anything in it.'), b, (chat.memOld || []).length > 0 && h('button', { cls: 'btn', onclick: () => { const o = chat.memOld.shift(); chat.memOld.push(mem.value); mem.value = o; mem.dispatchEvent(new Event('input')); toast('These are older notes. Tap again for the next ones.'); } }, 'Go back to earlier notes'), draftBox, field('What they don’t know', 'Your secrets. The model sees them, but is told nobody in the story knows.', sec, true), h('button', { cls: 'btn main', onclick: closeSheet }, 'Done'));
+    sheet('Memory', h('div', { cls: 'f' }, h('b', {}, 'Always remember'), h('small', {}, 'Facts you picked. Sent with every message, and the automatic update never touches them. The pin under a message adds one.'), facts, h('button', { cls: 'btn', onclick: () => { const r = rowOf({ id: uid(), text: '' }); facts.append(r); r.firstChild.focus(); } }, 'Add a fact')), field('What has happened', 'Your notes on the story so far. Sent with every message, so they’re never forgotten.', mem, true), S.autoMem && !window.tryout && h('p', { cls: 'hint' }, 'Updates by itself when old messages drop out of the context.' + (chat.memWhen ? ' Last time: ' + new Date(chat.memWhen).toLocaleString('en', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) + '.' : '') + ' You can still change anything in it.'), b, (chat.memOld || []).length > 0 && h('button', { cls: 'btn', onclick: () => { const o = chat.memOld.shift(); chat.memOld.push(mem.value); mem.value = o; mem.dispatchEvent(new Event('input')); toast('These are older notes. Tap again for the next ones.'); } }, 'Go back to earlier notes'), draftBox, field('What they don’t know', 'Only in this chat. ' + ((c.secret || '').trim() ? 'The secrets on the card are already included.' : 'For secrets that stay in every chat, use the same box on the card, or the button below.'), sec, true), h('button', { cls: 'btn', onclick: async () => {
+      const t = sec.value.trim(); if (!t) return toast('The box is empty.');
+      const card = await get('chars', c.id); if (!card) return; if (!(card.secret || '').includes(t)) card.secret = [(card.secret || '').trim(), t].filter(Boolean).join('\n\n');
+      card.mod = Date.now(); await put('chars', card); c.secret = card.secret; sec.value = chat.secret = ''; await put('chats', chat); sec.dispatchEvent(new Event('input')); toast('Saved on the card, for every chat');
+    } }, 'Keep for every chat'), h('button', { cls: 'btn main', onclick: closeSheet }, 'Done'));
   }
   function chatSheet() {
     if (gen) return toast('Wait for the reply to finish.');
